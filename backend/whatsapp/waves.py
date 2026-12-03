@@ -1,10 +1,10 @@
 """WhatsApp work-order alerts go out in waves, not to every matching helper at once.
 
 For a new task (no helper assigned yet):
-  wave 1   the first 15 matching helpers
-  wave 2   1 hour later, if still nobody is assigned: the next 10
+  wave 1   at once: up to 15 Aadhaar-verified helpers only (the first preference)
+  wave 2   10 minutes later, if still nobody is assigned: the next 10, the other (not verified) helpers included
   wave 3+  every hour after that: 10 more, until someone is assigned or nobody is left
-Helpers are taken in priority order (Aadhaar verified first, then nearest - app.services.dispatch.helper_priority),
+Helpers are taken in priority order (Aadhaar verified, preferred, then nearest - app.services.dispatch.helper_priority),
 and nobody gets the same task twice. Nothing is sent once the task's scheduled time has passed (a task without a
 time stops NO_TIME_WINDOW after it was created), or once the task is assigned, completed or cancelled.
 
@@ -30,7 +30,8 @@ log = logging.getLogger("whatsapp.waves")
 
 FIRST_WAVE = 15  # helpers in the first wave
 NEXT_WAVE = 10  # helpers in every later wave
-WAVE_GAP = timedelta(hours=1)  # wait between waves
+WAVE_GAP = timedelta(hours=1)  # wait between later waves
+SECOND_WAVE_GAP = timedelta(minutes=10)  # verified helpers alone for this long, then the rest
 NO_TIME_WINDOW = timedelta(hours=24)  # a task without a scheduled time stops this long after it was created
 WAVE_EVENT = "whatsapp_wave"
 ALERT_PURPOSES = ("broadcast", "agent_broadcast", "work_order")  # ledger purposes of task alerts to helpers
@@ -65,7 +66,8 @@ def due_wave(db: Session, t: Ticket, now: Optional[datetime] = None) -> Optional
     last = waves[-1]
     if "nobody left" in (last.message or ""):
         return None  # every matching helper already has this task
-    return len(waves) + 1 if now - last.created_at >= WAVE_GAP else None
+    gap = SECOND_WAVE_GAP if len(waves) == 1 else WAVE_GAP
+    return len(waves) + 1 if now - last.created_at >= gap else None
 
 
 def _digits(phone: Any) -> str:
@@ -85,15 +87,18 @@ def contacted(db: Session, ticket_id: str) -> tuple[set[str], set[str]]:
     return ids, phones - {""}
 
 
-def _next_batch(db: Session, t: Ticket, size: int) -> list[dict]:
-    """The next `size` matching helpers in priority order who have not had this task yet."""
-    from app.services.dispatch import helper_priority
+def _next_batch(db: Session, t: Ticket, size: int, first_wave_only: bool = False) -> list[dict]:
+    """The next `size` matching helpers in priority order who have not had this task yet (wave 1: Aadhaar-verified
+    helpers only)."""
+    from app.services.dispatch import helper_priority, is_first_wave, mark_preferred
 
     from .service import get_whatsapp_service
 
     _, helpers = get_whatsapp_service().get_location_helpers_for_task(t.id, db=db)
     ids, phones = contacted(db, t.id)
-    fresh = [h for h in helpers if str(h.get("helper_id")) not in ids and _digits(h.get("phone")) not in phones]
+    fresh = mark_preferred(t, [h for h in helpers if str(h.get("helper_id")) not in ids and _digits(h.get("phone")) not in phones])
+    if first_wave_only:
+        fresh = [h for h in fresh if is_first_wave(h)]
     fresh.sort(key=helper_priority)
     return fresh[:size]
 
@@ -108,9 +113,11 @@ def claim_wave(db: Session, ticket_id: str, now: Optional[datetime] = None) -> O
         n = due_wave(db, t, now)
         if n is None:
             return None
-        batch = _next_batch(db, t, FIRST_WAVE if n == 1 else NEXT_WAVE)
+        batch = _next_batch(db, t, FIRST_WAVE if n == 1 else NEXT_WAVE, first_wave_only=n == 1)
         verified = sum(1 for h in batch if h.get("aadhaar_verified", h.get("is_verified")))
-        if not batch:
+        if not batch and n == 1:
+            msg = "Wave 1: no Aadhaar-verified helpers; the other helpers get it in 10 minutes"
+        elif not batch:
             msg = f"Wave {n}: nobody left to message (every matching helper already has this task)"
         else:
             msg = (f"Wave {n}: WhatsApp task alert to {len(batch)} helper(s), {verified} Aadhaar verified"

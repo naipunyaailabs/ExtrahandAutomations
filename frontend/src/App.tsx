@@ -43,6 +43,8 @@ import { TaskSeeding } from "./pages/TaskSeeding";
 import BulkCallingPage from "./pages/BulkCallingPage";
 import WhatsAppPage from "./pages/WhatsAppPage";
 import AdvertisementPage from "./pages/AdvertisementPage";
+import { TaskTemplatesPage } from "./pages/TaskTemplates";
+import { OldPopupRedirect, PopupCityPage, PopupHistoryPage, PopupRegionsPage, PopupSendPage } from "./pages/PopupNotifications";
 import PricingPage from "./pages/PricingPage";
 import PriceComparisonPage from "./pages/Pricing";
 import { setBranding } from "./branding";
@@ -217,6 +219,15 @@ function AuthedApp() {
           <Route path="/advertisement/task-seeding/history" element={<TaskSeeding section="history" />} />
           <Route path="/advertisement/regions" element={<AdvertisementPage mode="regions" />} />
           <Route path="/advertisement/regions/:region" element={<AdvertisementPage mode="regions" />} />
+          {/* In-App Popup module (the old /advertisement/popups and /engagement/popups links redirect) */}
+          <Route path="/calling/templates" element={<TaskTemplatesPage />} />
+          <Route path="/popups" element={<PopupRegionsPage />} />
+          <Route path="/popups/city/:city" element={<PopupCityPage />} />
+          <Route path="/popups/send" element={<PopupSendPage />} />
+          <Route path="/popups/history" element={<PopupHistoryPage />} />
+          <Route path="/popups/task-alerts" element={<PopupHistoryPage taskAlerts />} />
+          <Route path="/advertisement/popups/*" element={<OldPopupRedirect />} />
+          <Route path="/engagement/popups/*" element={<OldPopupRedirect />} />
           <Route path="/advestiment" element={<AdvertisementPage />} />
         </Routes>
       </PageTransition>

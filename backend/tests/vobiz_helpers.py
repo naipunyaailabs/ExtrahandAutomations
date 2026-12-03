@@ -17,7 +17,7 @@ HOOK = "/api/telephony/vobiz"
 
 def _run_with(db, ticket, *helpers):
     run = DispatchRun(ticket_id=ticket.id, current_index=-1, candidates=[
-        {"helper_id": h, "name": n, "phone": p, "profile_id": f"p-{h}"} for h, n, p in helpers])
+        {"helper_id": h, "name": n, "phone": p, "profile_id": f"p-{h}", "aadhaar_verified": True} for h, n, p in helpers])
     db.add(run)
     db.flush()
     return run

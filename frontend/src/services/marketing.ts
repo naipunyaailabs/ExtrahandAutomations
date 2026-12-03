@@ -4,7 +4,7 @@
  */
 
 import type {
-  AdCommercialReport, AdRates, CityEvent, CitySummary, FestivalFinderStatus, FestivalWhatsAppStatus, PosterAgentStatus, PosterInfo, PosterScanStatus,
+  AdPopup, AdPopupAudience, AdPopupBody, AdPopupHistory, AdPopupSettings, AdPopupTarget, AdTaskAlertSettings, AdTaskAlertTemplate, AdRecipientPage, AdCommercialReport, AdRates, CityEvent, CitySummary, FestivalFinderStatus, FestivalWhatsAppStatus, PosterAgentStatus, PosterInfo, PosterScanStatus,
   SeedConfig, SeedContact, SeedContactsPage, SeedFestivalCalendar, SeedFestivalDay, SeedService, SeedStatus, SeedTemplateView,
 } from "../types";
 
@@ -103,6 +103,34 @@ export function createMarketingService(
       deleteService: (key: string) => del<{ ok: boolean }>(`/api/marketing/task-seeding/services/${encodeURIComponent(key)}`),
       resetFestival: (eventId: string) => del<{ ok: boolean }>(`/api/marketing/task-seeding/festivals/${id(eventId)}`),
       optOut: (phone: string, note?: string) => post<{ ok: boolean }>("/api/marketing/task-seeding/opt-outs", { phone, note }),
+    },
+
+    /** In-App Pop-up Notifications: planned per city / area / users, sent through ExtraHand's notification API. */
+    popups: {
+      list: (city: string, year: number, month: number) =>
+        get<AdPopup[]>(`/api/advestiment/popups?city=${encodeURIComponent(city)}&year=${year}&month=${month}`),
+      history: () => get<AdPopupHistory>("/api/advestiment/popups/history"),
+      create: (body: AdPopupBody) => post<AdPopup>("/api/advestiment/popups", body),
+      update: (popupId: number, body: Partial<Pick<AdPopup, "date" | "send_time" | "title" | "message" | "target" | "area" | "work_area">>) =>
+        put<AdPopup>(`/api/advestiment/popups/${popupId}`, body),
+      remove: (popupId: number) => del<{ ok: boolean }>(`/api/advestiment/popups/${popupId}`),
+      send: (popupId: number) => post<AdPopup>(`/api/advestiment/popups/${popupId}/send`),
+      sendNow: (body: AdPopupBody) => post<AdPopup>("/api/advestiment/popups/send-now", body),
+      settings: () => get<AdPopupSettings>("/api/advestiment/popups/settings"),
+      saveSettings: (mode: "test" | "live") => put<AdPopupSettings>("/api/advestiment/popups/settings", { mode }),
+      taskAlerts: () => get<AdTaskAlertSettings>("/api/advestiment/popups/task-alerts"),
+      saveTaskAlerts: (body: { active?: boolean; max_helpers?: number }) =>
+        put<AdTaskAlertSettings>("/api/advestiment/popups/task-alerts", body),
+      taskAlertTemplate: () => get<AdTaskAlertTemplate>("/api/advestiment/popups/task-alerts/template"),
+      saveTaskAlertTemplate: (body: { title: string; message: string }) =>
+        put<AdTaskAlertTemplate>("/api/advestiment/popups/task-alerts/template", body),
+      resetTaskAlertTemplate: () => del<AdTaskAlertTemplate>("/api/advestiment/popups/task-alerts/template"),
+      search: (q: { audience: AdPopupAudience; search?: string; city?: string; area?: string; work_area?: string; page?: number; limit?: number }) =>
+        get<AdRecipientPage>(`/api/advestiment/popups/recipients?${new URLSearchParams(
+          Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString()}`),
+      reach: (q: { audience: AdPopupAudience; target: AdPopupTarget; city?: string; area?: string; work_area?: string }) =>
+        get<{ total: number | null; error?: string }>(`/api/advestiment/popups/reach?${new URLSearchParams(
+          Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)])).toString()}`),
     },
   };
 }

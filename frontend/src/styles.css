@@ -5544,7 +5544,7 @@ select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 4px 
 .td-table { display: flex; flex-direction: column; }
 .td-row {
   display: grid;
-  grid-template-columns: minmax(190px, 2fr) 76px minmax(110px, 1.2fr) minmax(120px, 1fr) minmax(120px, 1fr) 96px minmax(170px, 1.7fr) 28px;
+  grid-template-columns: minmax(190px, 2fr) 76px minmax(110px, 1.2fr) minmax(100px, 0.9fr) minmax(100px, 0.9fr) minmax(120px, 1fr) 96px minmax(170px, 1.7fr) 28px;
   align-items: center; gap: 12px; padding: 10px 18px; font-size: 13px; cursor: pointer;
 }
 .td-row-head {

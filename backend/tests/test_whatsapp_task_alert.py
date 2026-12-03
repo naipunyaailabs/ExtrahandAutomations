@@ -107,7 +107,8 @@ def test_auto_paths_respect_the_claim(db, monkeypatch):
     make_ticket(db, id="task_x", scheduled_at=utcnow() + timedelta(hours=3), assignee_id=None, assignee_name=None,
                 assignee_phone=None)
     db.add(__import__("app.models", fromlist=["Helper"]).Helper(
-        id="helperx" * 4, name="Ravi Kumar", phone="+919000000071", city="Hyderabad", skills=["cleaning"], categories=["cleaning"]))
+        id="helperx" * 4, name="Ravi Kumar", phone="+919000000071", city="Hyderabad", skills=["cleaning"], categories=["cleaning"],
+        is_verified=True))  # wave 1 goes to verified helpers
     db.commit()
 
     get_whatsapp_dispatch_agent().dispatch_for_task("task_x")  # sync / upload path

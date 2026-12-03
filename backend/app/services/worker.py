@@ -139,6 +139,18 @@ def tick() -> None:
             db.rollback()
             log.exception("festival WhatsApp step failed")
         try:
+            from marketing.popups import run_popups
+
+            run_popups()  # In-App Pop-up Notifications planned for today whose time has come
+        except Exception:  # noqa: BLE001
+            log.exception("pop-up notifications step failed")
+        try:
+            from marketing.task_popups import run_task_popups
+
+            run_task_popups()  # Task Alerts: pop-up to the nearest helpers when a customer posts a task (own switch)
+        except Exception:  # noqa: BLE001
+            log.exception("task alert pop-ups step failed")
+        try:
             from whatsapp.feedback import run_feedback
 
             run_feedback(db)  # WhatsApp feedback form to customers of newly completed tasks

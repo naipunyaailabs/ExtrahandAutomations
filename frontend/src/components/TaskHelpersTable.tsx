@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { BadgeCheck, Check, ChevronDown, ExternalLink, MessageCircle, PhoneCall, PhoneMissed, PhoneOff, Search, Users, X } from "lucide-react";
+import { BadgeCheck, BellRing, Check, ChevronDown, ExternalLink, MessageCircle, PhoneCall, PhoneMissed, PhoneOff, Search, Users, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { fmtDateTime, fmtDuration, fmtRelative, humanize } from "../format";
@@ -30,6 +30,16 @@ const KEY_MEANING: Record<string, { label: string; tone: string }> = {
   "1": { label: "Accept", tone: "success" },
   "2": { label: "No", tone: "danger" },
   "0": { label: "No", tone: "danger" },
+};
+
+/** Task Alert pop-up states (In-App Popup → Task Alerts). */
+const POPUP_STATUS: Record<string, { label: string; tone: string }> = {
+  sent: { label: "Sent", tone: "success" },
+  sending: { label: "Sending…", tone: "info" },
+  scheduled: { label: "Queued", tone: "info" },
+  failed: { label: "Failed", tone: "danger" },
+  missed: { label: "Missed", tone: "danger" },
+  stopped: { label: "Stopped", tone: "neutral" },
 };
 
 const REPLY: Record<ReplyKind, { label: string; tone: string }> = {
@@ -121,6 +131,9 @@ export function useHelperRows(t: TicketDetail | null | undefined, matched: Match
         if (run.status === "running" && i > run.current_index) row.queuePos = i - run.current_index;
       });
     }
+    for (const pa of t.popup_alerts ?? []) {
+      add({ id: pa.uid, name: pa.name, phone: pa.phone });
+    }
     for (const c of t.calls) {
       if (c.purpose !== "dispatch" || !c.helper_id) continue;
       add({ id: c.helper_id, name: c.helper_name, phone: c.phone }).calls.push(c);
@@ -142,6 +155,12 @@ export function useHelperRows(t: TicketDetail | null | undefined, matched: Match
     return key ? t?.whatsapp_alerts?.[key] ?? null : null;
   };
   const waSent = rows.filter((r) => { const w = waOf(r.phone); return w && w.status !== "failed"; }).length;
+  const popupOf = (r: { id: string; phone: string | null }) => {
+    const list = t?.popup_alerts ?? [];
+    const key = (r.phone ?? "").replace(/\D/g, "").slice(-10);
+    return list.find((p) => p.uid === r.id) ?? (key ? list.find((p) => p.phone.replace(/\D/g, "").slice(-10) === key) : undefined) ?? null;
+  };
+  const popupSent = rows.filter((r) => popupOf(r)?.status === "sent").length;
   const kindOf = (r: HelperRow): ReplyKind => (r.waAccepted ? "accepted" : r.calls.length ? replyOf(r.calls[0]) : r.queuePos ? "queued" : "not_called");
   const counts = {
     all: rows.length,
@@ -151,7 +170,7 @@ export function useHelperRows(t: TicketDetail | null | undefined, matched: Match
     no_answer: rows.filter((r) => ["no_answer", "failed"].includes(kindOf(r))).length,
     not_called: rows.filter((r) => ["not_called", "queued"].includes(kindOf(r))).length,
   };
-  return { rows, waOf, waSent, kindOf, counts };
+  return { rows, waOf, waSent, popupOf, popupSent, kindOf, counts };
 }
 
 interface Props {
@@ -165,7 +184,8 @@ export function TaskHelpersTable({ t, matched, action }: Props) {
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const { rows, waOf, waSent, kindOf, counts } = useHelperRows(t, matched);
+  const { rows, waOf, waSent, popupOf, popupSent, kindOf, counts } = useHelperRows(t, matched);
+  const firstPopup = (t.popup_alerts ?? []).find((p) => p.status === "sent");
   const needle = q.trim().toLowerCase();
   const shown = rows.filter((r) => {
     const k = kindOf(r);
@@ -191,10 +211,12 @@ export function TaskHelpersTable({ t, matched, action }: Props) {
           <p className="small muted">
             Matched by <b>location</b> ({matched?.city || t.city || "—"}) and <b>service</b> ({matched?.service || t.category || "—"}).
             {lastBroadcast && <> · <MessageCircle size={12} style={{ verticalAlign: "-2px" }} /> WhatsApp alert sent {fmtRelative(lastBroadcast.created_at)}</>}
+            {firstPopup?.at && <> · <BellRing size={12} style={{ verticalAlign: "-2px" }} /> Pop-up sent {fmtRelative(firstPopup.at)}</>}
           </p>
         </div>
         <div className="td-kpis">
           <div className="td-kpi"><b>{counts.all}</b><span>Matched</span></div>
+          <div className="td-kpi tone-success" title="Helpers the In-App pop-up (Task Alerts) was sent to"><b>{popupSent}</b><span>Pop-up sent</span></div>
           <div className="td-kpi tone-success" title="Helpers the WhatsApp task alert reached Meta for"><b>{waSent}</b><span>WhatsApp sent</span></div>
           <div className="td-kpi"><b>{counts.called}</b><span>Called</span></div>
           <div className="td-kpi tone-success"><b>{counts.accepted}</b><span>Accepted</span></div>
@@ -228,7 +250,7 @@ export function TaskHelpersTable({ t, matched, action }: Props) {
       ) : (
         <div className="td-table">
           <div className="td-row td-row-head">
-            <span>Helper</span><span className="td-dist">Distance</span><span className="td-skills">Skills</span><span className="td-wa">WhatsApp</span><span>Call status</span><span className="td-keys">Pressed key</span><span className="td-reply">Reply</span><span />
+            <span>Helper</span><span className="td-dist">Distance</span><span className="td-skills">Skills</span><span className="td-wa">Pop-up</span><span className="td-wa">WhatsApp</span><span>Call status</span><span className="td-keys">Pressed key</span><span className="td-reply">Reply</span><span />
           </div>
           {shown.map((r) => {
             const last = r.calls[0];
@@ -257,6 +279,17 @@ export function TaskHelpersTable({ t, matched, action }: Props) {
                     {r.skills.slice(0, 2).map((s) => <span key={s} className="td-skill">{humanize(s)}</span>)}
                     {r.skills.length > 2 && <span className="muted small">+{r.skills.length - 2}</span>}
                   </span>
+                  <span className="td-wa">{(() => {
+                    const p = popupOf(r);
+                    if (!p) return <span className="muted small">Not sent</span>;
+                    const v = POPUP_STATUS[p.status] ?? { label: humanize(p.status), tone: "neutral" };
+                    return (
+                      <>
+                        <span className={`pill tone-${v.tone}`} title={p.error || p.title}><BellRing size={11} />{v.label}{(p.wave ?? 1) === 2 ? " · 2nd" : ""}</span>
+                        <span className="small muted" title={p.error || undefined}>{p.status === "failed" && p.error ? p.error.split(":")[0] : p.at ? fmtRelative(p.at) : ""}</span>
+                      </>
+                    );
+                  })()}</span>
                   <span className="td-wa">{(() => {
                     const w = waOf(r.phone);
                     if (!w) return <span className="muted small">Not sent</span>;

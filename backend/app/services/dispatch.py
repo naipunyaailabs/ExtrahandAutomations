@@ -2,6 +2,7 @@
 
 import logging
 import math
+from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
@@ -114,11 +115,29 @@ def upsert_helper(db: Session, rec: dict) -> Helper:
     return h
 
 
+def is_first_wave(c: dict) -> bool:
+    """Aadhaar-verified helpers are contacted at once; everyone else (preferred or not) UNVERIFIED_WAIT later."""
+    return bool(c.get("aadhaar_verified", c.get("is_verified", False)))
+
+
 def helper_priority(c: dict) -> tuple:
-    """Order for calling / messaging helpers about a task: Aadhaar verified first, then the rest; within each group
-    the nearest first, and helpers without a known distance last."""
+    """Order for calling / messaging / pop-ups about a task: Aadhaar verified first (the first preference), then the
+    rest; within each group the area's preferred partners first, then the nearest; no known distance last."""
     dist = c.get("distance_km")
-    return (not c.get("aadhaar_verified", c.get("is_verified", False)), dist is None, dist or 0)
+    return (not c.get("aadhaar_verified", c.get("is_verified", False)), not c.get("preferred"), dist is None, dist or 0)
+
+
+def mark_preferred(ticket: Ticket, candidates: list[dict]) -> list[dict]:
+    """Flags the task area's preferred partners (ExtraHand preferred-partners rules) so they are contacted first."""
+    try:
+        from marketing.task_popups import preferred_uids_for_ticket
+
+        uids = preferred_uids_for_ticket(ticket.raw)
+    except Exception:  # noqa: BLE001 - ordering only; never blocks a dispatch
+        uids = set()
+    for c in candidates:
+        c["preferred"] = str(c.get("helper_id")) in uids
+    return candidates
 
 
 def find_candidates(db: Session, ticket: Ticket) -> tuple[list[dict], str]:
@@ -195,6 +214,7 @@ def find_candidates(db: Session, ticket: Ticket) -> tuple[list[dict], str]:
             })
 
     out = [c for c in out if _can_take_task(db, ticket, c["helper_id"])]
+    mark_preferred(ticket, out)
     out.sort(key=helper_priority)
     return out[: rt.max_helpers_per_ticket], source
 
@@ -286,6 +306,8 @@ def _close_run(db: Session, run: DispatchRun, status: str, reason: str) -> None:
 
 
 WAITING_FOR_HOURS = "waiting_for_calling_hours"
+WAITING_FOR_UNVERIFIED = "waiting_to_call_unverified"
+UNVERIFIED_WAIT = timedelta(minutes=10)  # helpers who are not verified / preferred are called this long after the start
 
 
 def _call_next(db: Session, run: DispatchRun) -> None:
@@ -310,6 +332,13 @@ def _call_next(db: Session, run: DispatchRun) -> None:
                      f"Called {len(run.candidates)} helper(s), none accepted. {summary}")
             return
         c = run.candidates[run.current_index]
+        if not is_first_wave(c) and run.started_at and utcnow() - run.started_at < UNVERIFIED_WAIT:
+            # Verified / preferred helpers first: the others are called 10 minutes after the dispatch started
+            run.current_index -= 1
+            run.reason = WAITING_FOR_UNVERIFIED
+            log_event(db, ticket.id, "dispatch_paused_unverified",
+                      "Verified helpers called; the other helpers are called 10 minutes after the start")
+            return
         attempt = CallAttempt(
             ticket_id=ticket.id, purpose="dispatch", run_id=run.id, helper_id=c["helper_id"],
             helper_name=c["name"], phone=c["phone"], provider=provider.name if provider else "none",
@@ -342,6 +371,16 @@ def resume_waiting_runs(db: Session) -> int:
         for run in db.query(DispatchRun).filter_by(status="running", reason=WAITING_FOR_HOURS).all():
             run.reason = None
             log_event(db, run.ticket_id, "dispatch_resumed_hours", "Calling hours opened: calling the next helper")
+            _call_next(db, run)
+            resumed += 1
+        for run in db.query(DispatchRun).filter_by(status="running", reason=WAITING_FOR_UNVERIFIED).all():
+            if run.started_at and utcnow() - run.started_at < UNVERIFIED_WAIT:
+                continue
+            ticket = db.get(Ticket, run.ticket_id)
+            if ticket is None or ticket.assignee_id or ticket.dispatch_status != DispatchStatus.DISPATCHING:
+                continue
+            run.reason = None
+            log_event(db, run.ticket_id, "dispatch_resumed_unverified", "10 minutes passed: calling the other helpers")
             _call_next(db, run)
             resumed += 1
         db.commit()

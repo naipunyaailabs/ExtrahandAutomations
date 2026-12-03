@@ -47,6 +47,9 @@ export default function Dashboard() {
   const adCities = usePoll(api.advestiment.cities, 60000);
   const pricing = usePoll(api.pricing.status, 15000);
   const pricingStatus = pricing.data;
+  const popupHistory = usePoll(api.marketing.popups.history, 60000);
+  const popupSettings = usePoll(api.marketing.popups.settings, 60000);
+  const taskAlerts = usePoll(api.marketing.popups.taskAlerts, 60000);
 
   const s = stats.data;
   const by = s?.tickets_by_status ?? {};
@@ -94,6 +97,16 @@ export default function Dashboard() {
   const pct = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);
   const esc = s?.open_escalations ?? 0;
   const lowRatings = feedback.data?.counts.low ?? 0;
+
+  // In-App Popup card: from the notification history
+  const popups = popupHistory.data?.items ?? [];
+  const popupDelivery = popupHistory.data?.delivery ?? {};
+  const popupsSent = popups.filter((p) => p.status === "sent");
+  const popupsPlanned = popups.filter((p) => p.status === "scheduled").length;
+  const popupsFailed = popups.filter((p) => p.status === "failed" || p.status === "missed").length;
+  const popupTargeted = popupsSent.reduce((a, p) => a + p.recipient_count, 0);
+  const popupDelivered = popupsSent.reduce((a, p) => a + (popupDelivery[p.campaign_id]?.delivered ?? 0), 0);
+  const popupSentTrend = last7.map((k) => popupsSent.filter((p) => p.sent_at && dayKey(new Date(p.sent_at)) === k).length);
 
   const base = (k: ModuleKey) => {
     const m = moduleByKey(k);
@@ -171,6 +184,20 @@ export default function Dashboard() {
       peek: `${feedback.data?.counts.answered ?? 0} Replies · ${lowRatings} Low`,
       trend: doneTrend, trendLabel: "Completed · 7 days", action: "Open Reviews & Feedback",
       attention: lowRatings > 0,
+    },
+    {
+      ...base("popups"),
+      status: !popupSettings.data ? "In-App Popup" : !popupSettings.data.connected ? "Not connected"
+        : `${taskAlerts.data?.active ? "Task alerts on · " : ""}${popupSettings.data.mode === "live" ? "Live" : "Test mode"}`,
+      metrics: [
+        { label: "Sent", value: popupsSent.length, note: `${popupTargeted.toLocaleString("en-IN")} users targeted` },
+        { label: "Delivered", value: popupDelivered.toLocaleString("en-IN"), note: "Reached the app", tone: popupDelivered > 0 ? "good" : undefined },
+        { label: "Planned", value: popupsPlanned, note: popupsFailed > 0 ? `${popupsFailed} failed` : "Scheduled to send", tone: popupsFailed > 0 ? "bad" : undefined },
+      ],
+      progress: popupTargeted > 0 ? { label: "Delivery rate", value: pct(popupDelivered, popupTargeted) } : null,
+      peek: `${popupsSent.length} Sent · ${popupsPlanned} Planned`,
+      trend: popupSentTrend, trendLabel: "Sent · 7 days", action: "Open In-App Pop-up Notifications",
+      attention: popupsFailed > 0,
     },
   ];
 

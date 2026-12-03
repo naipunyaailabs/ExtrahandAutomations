@@ -1,6 +1,7 @@
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   ArrowLeft,
+  BellRing,
   AudioLines,
   History,
   LayoutDashboard,
@@ -37,6 +38,7 @@ import {
   ReceiptIndianRupee,
   Megaphone,
   SlidersHorizontal,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -50,7 +52,7 @@ import { LogoMark, Wordmark } from "./Logo";
 import { WhatsAppIcon } from "./ui";
 import { CallingAgentToggle } from "./CallingAgentToggle";
 
-export type AgentKind = "calling" | "whatsapp" | "advertisement" | "feedback" | "reports" | "pricing" | "settings";
+export type AgentKind = "calling" | "whatsapp" | "advertisement" | "feedback" | "reports" | "pricing" | "settings" | "popups";
 
 interface NavItem {
   to: string;
@@ -81,6 +83,7 @@ const AGENTS: Record<AgentKind, { title: string; subtitle: string; icon: LucideI
           { to: "/calling/history", label: "Call History", icon: History, match: ["/calls"] },
           { to: "/calling/voice", label: "Voice & IVR", icon: AudioLines },
           { to: "/calling/commercials/automation", label: "Automation Spend", icon: Receipt },
+          { to: "/calling/templates", label: "Templates (Call · WhatsApp · Pop-up)", icon: FileText },
         ],
       },
       {
@@ -162,6 +165,27 @@ const AGENTS: Record<AgentKind, { title: string; subtitle: string; icon: LucideI
         ],
       },
       // Task Seeding has no sidebar section: its festival messages are set in States & Cities (WhatsApp message tab)
+    ],
+  },
+  popups: {
+    title: "In-App Popup",
+    subtitle: "Pop-up notifications in the app",
+    icon: BellRing,
+    groups: [
+      {
+        title: "In-App Pop-up Notification",
+        items: [
+          { to: "/popups", label: "Regions", icon: BellRing, match: ["/popups/city"] },
+          { to: "/popups/send", label: "Send to Users", icon: Send },
+          { to: "/popups/history", label: "Notification History", icon: History },
+        ],
+      },
+      {
+        title: "Task Alerts",
+        items: [
+          { to: "/popups/task-alerts", label: "New Task → Helpers", icon: Zap },
+        ],
+      },
     ],
   },
   feedback: {
@@ -280,6 +304,7 @@ const AGENTS: Record<AgentKind, { title: string; subtitle: string; icon: LucideI
 const ROUTES: Record<AgentKind, string[]> = {
   calling: ["/calling", "/calls", "/tickets", "/helpers", "/customer-care"],
   whatsapp: ["/whatsapp"],
+  popups: ["/popups", "/advertisement/popups", "/engagement/popups"],
   advertisement: ["/advertisement", "/advestiment"],
   feedback: ["/feedback"],
   reports: ["/reports", "/engagement"],

@@ -248,6 +248,11 @@ async def get_region_calendar(city: str, year: Optional[int] = None, month: Opti
 
 # /api/advestiment and the same routes under /api/marketing
 advestiment_router.include_router(commercials_router)  # /api/advestiment/commercials
+from .popups import router as popups_router  # noqa: E402
+from .task_popups import router as task_popups_router  # noqa: E402
+
+advestiment_router.include_router(task_popups_router)  # /api/advestiment/popups/task-alerts (before /popups/{id})
+advestiment_router.include_router(popups_router)  # /api/advestiment/popups (In-App Pop-up Notifications)
 marketing_router = APIRouter(tags=["Marketing & Advertisement Service"])
 marketing_router.include_router(advestiment_router)
 marketing_api_router = APIRouter(prefix="/api/marketing", tags=["Marketing & Advertisement Service"])

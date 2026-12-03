@@ -128,6 +128,34 @@ ad_ai_usage = Table(
     Column("created_at", String(32), nullable=False, index=True),  # UTC, ISO
 )
 
+# In-App Pop-up Notifications: one popup planned for a city's helpers or customers on a date (see popups.py).
+ad_popups = Table(
+    "ad_popups", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("city", String(120), nullable=False, index=True),
+    Column("state", String(120), default=""),
+    Column("audience", String(20), nullable=False),  # helper | customer
+    Column("date", String(10), nullable=False, index=True),  # YYYY-MM-DD
+    Column("title", Text, nullable=False),
+    Column("message", Text, default=""),
+    Column("status", String(20), default="scheduled"),  # scheduled | sending | sent | failed | missed | stopped
+    # Who gets it: city / area (customers), work_area (helpers), selected (userIds), all (every user of the app)
+    Column("target", String(20), default="city"),
+    Column("area", String(160), default=""),
+    Column("work_area", String(160), default=""),
+    Column("user_ids", Text, default="[]"),  # ExtraHand uid of each selected user
+    Column("recipients", Text, default="[]"),  # [{uid, name, phone}] shown in the UI
+    Column("send_time", String(5), default="10:00"),  # HH:MM India time on `date`
+    Column("sent_at", String(32), default=""),
+    Column("campaign_id", String(80), default=""),
+    Column("recipient_count", Integer, default=0),
+    Column("error", Text, default=""),
+    Column("task_id", String(64), default="", index=True),  # Task Alerts: the new task this pop-up was sent for
+    Column("wave", Integer, default=1),  # Task Alerts: 1 = verified helpers at once, 2 = the rest 10 minutes later
+    Column("created_at", String(32)),
+    Column("updated_at", String(32)),
+)
+
 _init_lock = threading.Lock()
 _initialized = False
 

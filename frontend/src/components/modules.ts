@@ -1,8 +1,8 @@
-import { BarChart3, IndianRupee, PartyPopper, PhoneCall, Star, type LucideIcon } from "lucide-react";
+import { BarChart3, BellRing, IndianRupee, PartyPopper, PhoneCall, Star, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { WhatsAppIcon } from "./ui";
 
-export type ModuleKey = "calling" | "whatsapp" | "advertisement" | "engagement" | "pricing" | "feedback";
+export type ModuleKey = "calling" | "whatsapp" | "advertisement" | "engagement" | "pricing" | "feedback" | "popups";
 
 export interface ModuleDef {
   key: ModuleKey;
@@ -17,7 +17,7 @@ export interface ModuleDef {
   match: string[];
 }
 
-/** The six modules, in home-page / dock order (Customer Engagement right after Calling). One place for names, icons and colours. */
+/** The modules, in home-page / dock order (Customer Engagement right after Calling). One place for names, icons and colours. */
 export const MODULES: ModuleDef[] = [
   { key: "calling", title: "Calling Agent", short: "Calling", subtitle: "Helper Outreach & Voice IVR", icon: PhoneCall, accent: "#2563eb",
     path: "/calling", match: ["/calling", "/calls", "/tickets", "/customer-care", "/helpers"] },
@@ -31,6 +31,8 @@ export const MODULES: ModuleDef[] = [
     path: "/pricing", match: ["/pricing"] },
   { key: "feedback", title: "Reviews & Feedback", short: "Feedback", subtitle: "Customer ratings after every completed task", icon: Star, accent: "#e11d48",
     path: "/feedback/reviews", match: ["/feedback"] },
+  { key: "popups", title: "In-App Popup", short: "Popups", subtitle: "Pop-up notifications to helpers & customers", icon: BellRing, accent: "#0891b2",
+    path: "/popups", match: ["/popups"] },
 ];
 
 export const moduleByKey = (k: ModuleKey) => MODULES.find((m) => m.key === k)!;

@@ -1,4 +1,5 @@
 from datetime import datetime
+import logging
 from typing import Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,6 +13,8 @@ from ..services.common import log_event
 from ..services.dispatch import DispatchError, cancel_dispatch, start_dispatch
 from ..services.ivr import ACTIVE_STATUSES
 from .serializers import call_out, escalation_out, event_out, followup_out, run_out, ticket_out
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 
@@ -207,7 +210,19 @@ def get_ticket(ticket_id: str, db: Session = Depends(get_db)):
     d["escalations"] = [escalation_out(e) for e in db.query(Escalation).filter_by(ticket_id=t.id).order_by(Escalation.id.desc())]
     d["events"] = [event_out(e) for e in db.query(Event).filter_by(ticket_id=t.id).order_by(Event.id.desc()).limit(200)]
     d["whatsapp_alerts"] = helper_whatsapp_alerts(db, t.id)
+    d["popup_alerts"] = helper_popup_alerts(t.id)
     return d
+
+
+def helper_popup_alerts(ticket_id: str) -> list[dict]:
+    """Task Alert pop-ups sent for this task, one entry per helper (latest pop-up wins): uid, name, phone, status."""
+    try:
+        from marketing.task_popups import alerts_for_task
+
+        return alerts_for_task(ticket_id)
+    except Exception:  # noqa: BLE001 - the task page still works without the pop-up column
+        log.exception("could not read the pop-up alerts of task %s", ticket_id)
+        return []
 
 
 def helper_whatsapp_alerts(db: Session, ticket_id: str) -> dict[str, dict]:
