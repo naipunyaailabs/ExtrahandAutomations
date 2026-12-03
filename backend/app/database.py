@@ -176,7 +176,9 @@ def _migrate_whatsapp_messages_table() -> None:
 
 
 def _migrate_whatsapp_feedback_table() -> None:
-    new_cols = [("reply_message_id", "VARCHAR(128)"), ("reply_raw", "TEXT")]
+    new_cols = [("reply_message_id", "VARCHAR(128)"), ("reply_raw", "TEXT"), ("template", "VARCHAR(80)"),
+                ("share_consent", "BOOLEAN"), ("consent_at", "TIMESTAMP"), ("social_post_url", "TEXT"),
+                ("social_post_at", "TIMESTAMP")]
     with engine.connect() as conn:
         if is_sqlite:
             cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(whatsapp_feedback)").fetchall()}

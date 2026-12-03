@@ -235,3 +235,45 @@ def test_feedback_commercials(client, db, meta):
     # _answer() gives 5, 4, 2 -> average 3.67 -> "best"; it has a concern
     assert (today["best"], today["good"], today["worst"], today["with_concerns"]) == (1, 0, 0, 1)
     assert today["avg_rating"] == 3.67
+
+
+def test_review_consent_and_social_post_link_are_saved(client, db, meta):
+    client.post("/api/whatsapp/feedback/activate")
+    _done(db, "t_rev")
+    feedback.run_feedback(db, force=True)
+    req = db.query(WhatsAppFeedbackRequest).filter_by(ticket_id="t_rev").one()
+    assert req.template == feedback.TEMPLATE
+
+    resp = {"flow_token": req.flow_token, "work": "5", "behaviour": "5", "on_time": "5",
+            "comment": "Very neat work", "share_consent": True}
+    feedback.apply_feedback_webhook({"entry": [{"changes": [{"value": {"messages": [{
+        "from": "919000000001", "type": "interactive",
+        "interactive": {"type": "nfm_reply", "nfm_reply": {"response_json": json.dumps(resp)}}}]}}]}]})
+    post = {"from": "919000000001", "type": "text", "text": {"body": "Posted! https://www.instagram.com/p/abc123/ 🙂"}}
+    assert feedback.apply_feedback_webhook({"entry": [{"changes": [{"value": {"messages": [post]}}]}]}) == 1
+    db.expire_all()
+    req = db.query(WhatsAppFeedbackRequest).filter_by(ticket_id="t_rev").one()
+    assert req.share_consent is True and req.consent_at and req.comment == "Very neat work"
+    assert req.social_post_url == "https://www.instagram.com/p/abc123/" and req.status == "answered"
+    o = client.get("/api/whatsapp/feedback/overview").json()
+    assert o["reviews"] == {"consented": 1, "social_posts": 1}
+    assert "50% OFF" in o["template"]["body"] and o["form"]["consent_label"]
+
+
+def test_old_template_is_sent_until_the_new_one_is_approved(client, db, meta, monkeypatch):
+    async def get_def(self, name, language=None):
+        return {"name": name, "status": "APPROVED" if name == feedback.OLD_TEMPLATE else "PENDING"}
+
+    monkeypatch.setattr(MetaWhatsAppClient, "get_template_def", get_def)
+    client.post("/api/whatsapp/feedback/activate")
+    _done(db, "t_wait")
+    assert feedback.run_feedback(db, force=True) == 1 and meta[-1]["template"] == feedback.OLD_TEMPLATE
+
+
+def test_test_send_goes_to_the_typed_number_only(client, db, meta):
+    _done(db, "t_real")
+    res = client.post("/api/whatsapp/feedback/test-send", json={"phone": "98480 12345"}).json()
+    assert res["ok"] and res["phone"] == "+919848012345" and res["template"] == feedback.TEMPLATE
+    assert [m["to"] for m in meta] == ["+919848012345"]
+    assert db.query(WhatsAppFeedbackRequest).count() == 0  # not counted as a customer's request
+    assert client.post("/api/whatsapp/feedback/test-send", json={"phone": "123"}).status_code == 400

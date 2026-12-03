@@ -24,6 +24,7 @@ import {
   Wrench,
   X,
   XCircle,
+  ExternalLink,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -31,7 +32,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { ErrorNote, SkeletonRows, useToast } from "../components/ui";
 import { usePoll, useUrlState } from "../hooks";
-import type { FbCommercials, FbFeedbackFilter, FbReply, FbTask, FbTasksPage, FbTaskState, FbTemplateExample, FbWhen, WaFeedbackItem, WaFeedbackOverview, WaFeedbackPage, WaFeedbackTab } from "../types";
+import type { FbCommercials, FbFeedbackFilter, FbReply, FbTask, FbTaskFeedback, FbTasksPage, FbTaskState, FbTemplateExample, FbWhen, WaFeedbackItem, WaFeedbackOverview, WaFeedbackPage, WaFeedbackTab } from "../types";
 import "./wa-commercials.css";
 import "./wa-feedback.css";
 import "./wa-feedback-tasks.css";
@@ -466,8 +467,24 @@ export function WaFeedbackTemplate() {
   const ov = usePoll<WaFeedbackOverview>(api.whatsapp.feedbackOverview, 60000);
   const ex = usePoll<FbTemplateExample>(api.whatsapp.feedbackExample, 120000);
   const [busy, setBusy] = useState(false);
+  const [testPhone, setTestPhone] = useState("");
+  const [testing, setTesting] = useState(false);
   const o = ov.data;
   const e = ex.data;
+
+  const sendTest = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!testPhone.trim()) return;
+    setTesting(true);
+    try {
+      const r = await api.whatsapp.feedbackTestSend(testPhone);
+      toast.success("Test message sent", `${r.phone}${r.template ? ` · ${r.template}` : ""}`);
+    } catch (err) {
+      toast.error("Test not sent", (err as Error).message);
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const setup = async () => {
     setBusy(true);
@@ -502,11 +519,15 @@ export function WaFeedbackTemplate() {
             <div className="wx-sheet-head">
               <Settings2 size={16} className="wfb-head-icon" /><h2>Status in Meta</h2>
               <span className="wx-sheet-aside">
-                {(o.setup.flow.status !== "PUBLISHED" || tmpl === "NOT_CREATED" || tmpl === "REJECTED") && (
+                {(o.setup.flow.status !== "PUBLISHED" || tmpl === "NOT_CREATED" || tmpl === "REJECTED") ? (
                   <button className="wfb-btn" onClick={setup} disabled={busy}>
                     {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Set up in Meta
                   </button>
-                )}
+                ) : o.setup.needs_update && tmpl !== "PENDING" ? (
+                  <button className="wfb-btn" onClick={setup} disabled={busy} title="Adds the review link buttons from backend/.env to the template (Meta reviews it again)">
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Add review links in Meta
+                  </button>
+                ) : null}
               </span>
             </div>
             <ol className="wfb-steps">
@@ -521,6 +542,14 @@ export function WaFeedbackTemplate() {
               <span><FileText size={13} /> Template <code>{o.template.name}</code></span>
               <span>Language: English</span>
               <span>Button: “{e.button}” opens the form</span>
+              <span className="fbt-test-wrap">
+                <form className="fbt-test" onSubmit={sendTest}>
+                  <Send size={13} />
+                  <input value={testPhone} onChange={(ev) => setTestPhone(ev.target.value)} placeholder="Test phone number, e.g. 98480 12345" inputMode="tel" aria-label="Test phone number" />
+                  <button type="submit" disabled={testing || !testPhone.trim()}>{testing ? <Loader2 size={13} className="animate-spin" /> : null} Send test</button>
+                </form>
+              </span>
+              <span>Customers get now: <b>{o.setup.sending === o.template.name ? "the new review message" : o.setup.sending ? `the old message (${o.setup.sending}) until the new one is approved` : "nothing yet (no approved template)"}</b></span>
             </div>
           </section>
 
@@ -537,7 +566,9 @@ export function WaFeedbackTemplate() {
                     <div className="wfb-bubble">
                       <div className="wfb-bubble-text">{e.filled_body}</div>
                       <div className="wfb-bubble-foot">{e.footer}</div>
-                      <div className="wfb-bubble-btn"><Star size={14} /> {e.button}</div>
+                      {(e.buttons ?? [{ type: "FLOW", text: e.button }]).map((b) => (
+                        <div key={b.text} className="wfb-bubble-btn">{b.type === "FLOW" ? <Star size={14} /> : <ExternalLink size={14} />} {b.text}</div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -558,6 +589,9 @@ export function WaFeedbackTemplate() {
                       <b>{o.form.comment_label}</b>
                       <div className="fbt-form-box">Helper was polite, came 10 minutes late.</div>
                     </div>
+                    {o.form.consent_label && (
+                      <div className="fbt-form-q"><span className="picked"><i />{o.form.consent_label}</span></div>
+                    )}
                     <div className="fbt-form-submit">Submit feedback</div>
                   </div>
                 </div>
@@ -570,7 +604,13 @@ export function WaFeedbackTemplate() {
                 {e.values.map((v) => (
                   <li key={v.n}><code>{`{{${v.n}}}`}</code><div><b>{v.label}</b><span>{v.example}</span></div></li>
                 ))}
-                <li><code><Star size={12} /></code><div><b>“{e.button}” button</b><span>Opens the form for that exact task</span></div></li>
+                <li><code><Star size={12} /></code><div><b>“{e.button}” button</b><span>Opens the form for that exact task: ratings, review and the share consent tick</span></div></li>
+                {(e.buttons ?? []).filter((b) => b.type === "URL").map((b) => (
+                  <li key={b.text}><code><ExternalLink size={12} /></code><div><b>“{b.text}” button</b><span>{b.url}</span></div></li>
+                ))}
+                {!(e.buttons ?? []).some((b) => b.type === "URL") && (
+                  <li><code><ExternalLink size={12} /></code><div><b>“Rate us” buttons</b><span>Set FEEDBACK_GOOGLE_REVIEW_URL and FEEDBACK_APP_REVIEW_URL in backend/.env before “Set up in Meta” to add them</span></div></li>
+                )}
               </ul>
               <h4 className="fbt-h4">Template text</h4>
               <pre className="fbt-raw">{e.raw_body}</pre>
@@ -579,7 +619,9 @@ export function WaFeedbackTemplate() {
                 <li>Automatically when a task's status becomes <b>Completed</b> (synced from ExtraHand)</li>
                 <li>Only between <b>{o.quiet_hours.label.replace(" IST", "")}</b>; night completions get it in the morning</li>
                 <li>Once per task · never for tasks completed before the automation was activated</li>
-                <li>Answers appear on the task in <b>Tasks &amp; Feedback</b></li>
+                <li>Answers appear on the task in <b>Tasks &amp; Feedback</b>, with the share consent and any post link</li>
+                <li>A post link (Instagram, Facebook, X…) the customer sends back is saved: send them the 50% coupon</li>
+                <li>The coupon is for the social post only: Google and the app stores do not allow rewards for reviews</li>
               </ul>
             </section>
           </div>
@@ -700,11 +742,12 @@ function TaskDrawer({ t, onClose, onSend }: { t: FbTask | null; onClose: () => v
                 </div>
 
                 <div className="fbd2-concern">
-                  <span className="fbd2-label"><MessageSquareQuote size={13} /> Concerns</span>
+                  <span className="fbd2-label"><MessageSquareQuote size={13} /> Review</span>
                   {f.comment
                     ? <div className={`fbd2-bubble ${f.low ? "bad" : ""}`}>{f.comment}</div>
-                    : <span className="fbd2-none">No concerns mentioned</span>}
+                    : <span className="fbd2-none">No review written</span>}
                 </div>
+                <ReviewExtras f={f} />
                 {r?.via === "text" && r.stars_guessed && (
                   <p className="fbd2-note"><AlertTriangle size={12} /> The customer typed a message instead of using the form; stars are estimated from it.</p>
                 )}
@@ -818,12 +861,13 @@ function ReplyCard({ f, example = false }: { f: WaFeedbackItem; example?: boolea
           </div>
         ))}
       </div>
-      <span className="fbr-concern-label"><MessageSquareQuote size={13} /> Concerns</span>
+      <span className="fbr-concern-label"><MessageSquareQuote size={13} /> Review</span>
       {f.comment ? (
         <blockquote className={f.low ? "bad" : ""}>{f.low && <AlertTriangle size={14} />}<span>“{f.comment}”</span></blockquote>
       ) : (
-        <p className="fbr-nocomment">No concerns mentioned</p>
+        <p className="fbr-nocomment">No review written</p>
       )}
+      <ReviewExtras f={f} />
       <div className="fbr-foot">{example ? "Replied just now" : `Replied ${when(f.answered_at)}`}</div>
     </li>
   );
@@ -1070,6 +1114,26 @@ export function WaFeedbackCommercials() {
             <div className="fbc-axis"><span>{r.daily[0]?.date.slice(5)}</span><span>Today</span></div>
           </section>
         </>
+      )}
+    </div>
+  );
+}
+
+/** Share consent and the social media post link (for the 50% coupon) of one feedback answer. */
+function ReviewExtras({ f }: { f: FbTaskFeedback }) {
+  if (f.share_consent == null && !f.social_post_url) return null;
+  return (
+    <div className="fb-extras">
+      {f.share_consent != null && (
+        <span className={`fb-consent ${f.share_consent ? "yes" : "no"}`}>
+          {f.share_consent ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+          {f.share_consent ? "OK to share this review on social media" : "Do not share this review"}
+        </span>
+      )}
+      {f.social_post_url && (
+        <a className="fb-post" href={f.social_post_url} target="_blank" rel="noreferrer">
+          <ExternalLink size={12} /> Posted on social media: send the 50% coupon
+        </a>
       )}
     </div>
   );

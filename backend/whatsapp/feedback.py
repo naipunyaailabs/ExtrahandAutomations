@@ -1,8 +1,15 @@
 """Reviews & Feedback: a WhatsApp feedback form to the customer as soon as a task is completed.
 
-The customer gets the Utility template `extrahand_service_feedback` with a "Give feedback" button that opens a
-WhatsApp Flow (a form inside WhatsApp): quality of work, the helper's behaviour and punctuality (1-5 stars each)
-and an optional note. Meta delivers the answers to the webhook (an `nfm_reply` message carrying our flow_token).
+The customer gets the template `extrahand_feedback_review` with a "Give feedback" button that opens a WhatsApp Flow
+(a form inside WhatsApp): quality of work, the helper's behaviour and punctuality (1-5 stars each), their review, and
+a tick "ExtraHand may share my review on social media" (consent). The same message asks for a Google / app store
+rating ("Rate us" buttons when FEEDBACK_GOOGLE_REVIEW_URL / FEEDBACK_APP_REVIEW_URL are set) and offers 50% off the
+next task for a social media post tagging BRAND_SOCIAL_HANDLE: a post link the customer sends back is saved on the
+request, and the team sends the coupon. (The coupon is for the post only: Google and the app stores do not allow
+rewards for reviews.) Meta delivers the form answers to the webhook (an `nfm_reply` carrying our flow_token).
+
+Until Meta approves the new template, the old Utility template `extrahand_service_feedback` (its own form, without
+the consent tick) is sent instead.
 
 - Starts DEACTIVE. Activating marks every task that is already completed as "skipped", so switching it on never
   messages customers about old jobs; only tasks completed after that get the form.
@@ -13,6 +20,7 @@ and an optional note. Meta delivers the answers to the webhook (an `nfm_reply` m
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -26,7 +34,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.api.serializers import iso
 from app.config import get_settings
@@ -41,8 +49,12 @@ router = APIRouter(prefix="/feedback", tags=["WhatsApp Feedback"])
 
 KEY = "whatsapp_feedback"
 WEBHOOK_KEY = "whatsapp_webhook_last_seen"
-FLOW_NAME = "extrahand_service_feedback"
-TEMPLATE = "extrahand_service_feedback"
+FLOW_NAME = "extrahand_feedback_review"
+TEMPLATE = "extrahand_feedback_review"  # review request + social post offer (Marketing)
+OLD_TEMPLATE = "extrahand_service_feedback"  # sent until TEMPLATE is approved
+SOCIAL_LINK = re.compile(r"https?://\S*(instagram\.com|facebook\.com|fb\.watch|fb\.com|x\.com|twitter\.com|threads\.net|linkedin\.com)\S*", re.I)
+CONSENT_LABEL = "ExtraHand may share my review on its social media (first name only)"
+COMMENT_LABEL = "Your review (optional)"
 SCREEN = "FEEDBACK"
 CHECK_EVERY = 60  # seconds between looks for newly completed tasks
 MAX_AGE = timedelta(days=3)  # a task scheduled longer ago than this never gets the form
@@ -71,19 +83,35 @@ FLOW_JSON: dict[str, Any] = {
                  "data-source": [{"id": i, "title": t} for i, t in STARS[key]]}
                 for key in ("work", "behaviour", "on_time")
             ],
-            {"type": "TextArea", "name": "comment", "label": "Any concerns? (optional)", "required": False},
+            {"type": "TextArea", "name": "comment", "label": COMMENT_LABEL, "required": False},
+            {"type": "OptIn", "name": "share_consent", "label": CONSENT_LABEL, "required": False},
             {"type": "Footer", "label": "Submit feedback", "on-click-action": {"name": "complete", "payload": {
                 "work": "${form.work}", "behaviour": "${form.behaviour}", "on_time": "${form.on_time}",
-                "comment": "${form.comment}"}}},
+                "comment": "${form.comment}", "share_consent": "${form.share_consent}"}}},
         ]},
     }],
 }
 
-TEMPLATE_BODY = (
-    "Hi {{1}}, your ExtraHand task \"{{2}}\" done by {{3}} is complete. ✅\n\n"
-    "Please rate the quality of work, the helper's behaviour and whether they arrived on time. "
-    "It takes less than a minute and helps us improve."
-)
+def template_body() -> str:
+    handle = get_settings().brand_social_handle.strip() or "@ExtraHand"
+    return (
+        "Hi {{1}}, your ExtraHand task \"{{2}}\" done by {{3}} is complete. ✅\n\n"
+        "✍️ Tap *Give feedback* to rate the work and write your review.\n\n"
+        "⭐ Please also rate us on Google or the app store. It really helps us!\n\n"
+        f"🎁 *Get 50% OFF your next task:* post about your experience on Instagram or Facebook, tag *{handle}* "
+        "and send us the post link here."
+    )
+
+
+def template_buttons() -> list[dict[str, str]]:
+    """The template's buttons: the form, then a "Rate us" link for each review link that is set."""
+    s = get_settings()
+    out = [{"type": "FLOW", "text": "Give feedback"}]
+    if s.feedback_google_review_url.strip():
+        out.append({"type": "URL", "text": "Rate us on Google", "url": s.feedback_google_review_url.strip()})
+    if s.feedback_app_review_url.strip():
+        out.append({"type": "URL", "text": "Rate the app", "url": s.feedback_app_review_url.strip()})
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ state
@@ -94,7 +122,9 @@ def _state(db: Session) -> dict[str, Any]:
         data = json.loads(row.value) if row else {}
     except ValueError:
         data = {}
-    return {"active": bool(data.get("active")), "since": data.get("since"), "flow_id": data.get("flow_id")}
+    # flow_id: the old form (OLD_TEMPLATE); review_flow_id: the form with the consent tick (TEMPLATE)
+    return {"active": bool(data.get("active")), "since": data.get("since"), "flow_id": data.get("flow_id"),
+            "review_flow_id": data.get("review_flow_id")}
 
 
 def _save_state(db: Session, **changes: Any) -> dict[str, Any]:
@@ -142,15 +172,43 @@ def _flow_status(flow_id: str | None) -> dict[str, Any]:
         return {"id": flow_id, "status": "UNKNOWN", "error": str(e)[:200]}
 
 
-async def _template_info() -> dict[str, Any]:
+async def _template_info(name: str = TEMPLATE, templates: list[dict] | None = None) -> dict[str, Any]:
+    """Meta's live state of one template (``templates``: a list already fetched from Meta, to skip a second call)."""
     try:
-        live = next((t for t in await get_meta_whatsapp_client().fetch_meta_templates() if t.get("name") == TEMPLATE), None)
+        if templates is None:
+            templates = await get_meta_whatsapp_client().fetch_meta_templates()
+        live = next((t for t in templates if t.get("name") == name), None)
     except Exception as e:  # noqa: BLE001
         return {"status": "UNKNOWN", "error": str(e)[:200]}
     if not live:
         return {"status": "NOT_CREATED"}
+    buttons = next((c.get("buttons") or [] for c in live.get("components") or [] if c.get("type") == "BUTTONS"), [])
     return {"status": str(live.get("status", "UNKNOWN")).upper(), "category": str(live.get("category", "")).upper(),
-            "rejected_reason": live.get("rejected_reason")}
+            "rejected_reason": live.get("rejected_reason"), "id": live.get("id"),
+            "links": sorted(b.get("url", "") for b in buttons if b.get("type") == "URL"),
+            "flow_id": next((str(b.get("flow_id")) for b in buttons if b.get("type") == "FLOW" and b.get("flow_id")), None)}
+
+
+async def _fetch_templates() -> list[dict] | None:
+    """Meta's template list (None if Meta could not be asked: each _template_info then reports the error itself)."""
+    try:
+        return await get_meta_whatsapp_client().fetch_meta_templates()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _wanted_links() -> list[str]:
+    return sorted(b["url"] for b in template_buttons() if b["type"] == "URL")
+
+
+def _template_components(flow_id: str | None) -> list[dict[str, Any]]:
+    buttons = [({**b, "flow_id": flow_id, "navigate_screen": SCREEN, "flow_action": "navigate"}
+                if b["type"] == "FLOW" else b) for b in template_buttons()]
+    return [
+        {"type": "BODY", "text": template_body(), "example": {"body_text": [["Ravi", "Ceiling Fan Replacement", "Anand"]]}},
+        {"type": "FOOTER", "text": "ExtraHand"},
+        {"type": "BUTTONS", "buttons": buttons},
+    ]
 
 
 @router.post("/setup")
@@ -158,13 +216,13 @@ async def setup_in_meta(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Creates and publishes the feedback form (Flow) and submits the feedback template. Safe to run again."""
     base, h, waba = _graph()
     state = _state(db)
-    flow = _flow_status(state["flow_id"])
+    flow = _flow_status(state["review_flow_id"])
     if flow["status"] in ("NOT_CREATED", "DEPRECATED"):
         r = httpx.post(f"{base}/{waba}/flows", headers=h, json={"name": FLOW_NAME, "categories": ["SURVEY"]}, timeout=20)
         if r.status_code != 200 or not r.json().get("id"):
             raise HTTPException(400, f"Meta could not create the feedback form: {_meta_error(r)}")
-        state = _save_state(db, flow_id=r.json()["id"])
-        flow = {"id": state["flow_id"], "status": "DRAFT"}
+        state = _save_state(db, review_flow_id=r.json()["id"])
+        flow = {"id": state["review_flow_id"], "status": "DRAFT"}
     if flow["status"] == "DRAFT":
         up = httpx.post(f"{base}/{flow['id']}/assets", headers=h, data={"name": "flow.json", "asset_type": "FLOW_JSON"},
                         files={"file": ("flow.json", io.BytesIO(json.dumps(FLOW_JSON).encode()), "application/json")},
@@ -179,27 +237,39 @@ async def setup_in_meta(db: Session = Depends(get_db)) -> dict[str, Any]:
     tmpl = await _template_info()
     if tmpl["status"] == "NOT_CREATED":
         payload = {
-            "name": TEMPLATE, "category": "UTILITY", "language": "en",
-            "components": [
-                {"type": "BODY", "text": TEMPLATE_BODY,
-                 "example": {"body_text": [["Ravi", "Ceiling Fan Replacement", "Anand"]]}},
-                {"type": "FOOTER", "text": "ExtraHand"},
-                {"type": "BUTTONS", "buttons": [{"type": "FLOW", "text": "Give feedback", "flow_id": state["flow_id"],
-                                                 "navigate_screen": SCREEN, "flow_action": "navigate"}]},
-            ],
+            # Marketing: the 50% offer makes it promotional (Meta would re-classify a Utility template anyway)
+            "name": TEMPLATE, "category": "MARKETING", "language": "en",
+            "components": _template_components(state["review_flow_id"]),
         }
         r = httpx.post(f"{base}/{waba}/message_templates", headers=h, json=payload, timeout=20)
         if r.status_code not in (200, 201):
             raise HTTPException(400, f"Meta could not create the feedback template: {_meta_error(r)}")
+        get_meta_whatsapp_client()._templates_cache = {"at": 0, "data": []}
+    elif tmpl.get("id") and tmpl.get("links") != _wanted_links() and tmpl["status"] != "PENDING":
+        # The review links (FEEDBACK_*_URL) changed since the template was made: edit it in Meta (it is reviewed again;
+        # Meta allows an edit of an approved template once a day)
+        r = httpx.post(f"{base}/{tmpl['id']}", headers=h, timeout=20,
+                       json={"components": _template_components(tmpl.get("flow_id") or state["review_flow_id"])})
+        if r.status_code not in (200, 201):
+            raise HTTPException(400, f"Meta could not update the feedback template: {_meta_error(r)}")
         get_meta_whatsapp_client()._templates_cache = {"at": 0, "data": []}
     return await _setup_status(db)
 
 
 async def _setup_status(db: Session) -> dict[str, Any]:
     state = _state(db)
-    flow = _flow_status(state["flow_id"]) if state["flow_id"] else {"id": None, "status": "NOT_CREATED"}
-    tmpl = await _template_info()
-    return {"flow": flow, "template": tmpl, "ready": flow["status"] == "PUBLISHED" and tmpl["status"] == "APPROVED"}
+    # The flow and the template list are asked from Meta at the same time (one template call serves both names)
+    flow, templates = await asyncio.gather(asyncio.to_thread(_flow_status, state["review_flow_id"]),
+                                           _fetch_templates())
+    tmpl = await _template_info(TEMPLATE, templates)
+    old = await _template_info(OLD_TEMPLATE, templates)
+    return {"flow": flow, "template": tmpl, "old_template": old,
+            "ready": flow["status"] == "PUBLISHED" and tmpl["status"] == "APPROVED",
+            # the template in Meta lacks the review links set in .env: "Set up in Meta" adds them
+            "needs_update": bool(tmpl.get("id")) and tmpl.get("links") != _wanted_links(),
+            "links_set": bool(_wanted_links()),
+            # what customers get right now: the new message once approved, else the old one
+            "sending": TEMPLATE if tmpl["status"] == "APPROVED" else OLD_TEMPLATE if old["status"] == "APPROVED" else None}
 
 
 # ------------------------------------------------------------------------------------------------ sending
@@ -209,7 +279,21 @@ def _first(name: str | None, fallback: str) -> str:
     return (first[:1].upper() + first[1:].lower()) if first else fallback
 
 
+async def _pick_template() -> str | None:
+    """The new review message once Meta approved it, else the old feedback message (None: neither approved)."""
+    meta = get_meta_whatsapp_client()
+    for name in (TEMPLATE, OLD_TEMPLATE):
+        t = await meta.get_template_def(name)
+        if t and str(t.get("status", "")).upper() == "APPROVED":
+            return name
+    return None
+
+
 async def _send(req: WhatsAppFeedbackRequest) -> tuple[str, str | None, str | None]:
+    name = await _pick_template()
+    if not name:
+        return "failed", None, "No approved feedback template in Meta yet"
+    req.template = name
     components = [
         {"type": "body", "parameters": [
             {"type": "text", "text": param_text(_first(req.customer_name, "there"))},
@@ -221,7 +305,7 @@ async def _send(req: WhatsAppFeedbackRequest) -> tuple[str, str | None, str | No
     ]
     with tagged("automation", "feedback_request", req.ticket_id):
         resp = await get_meta_whatsapp_client().send_template_message(
-            to=req.customer_phone, template_name=TEMPLATE, components=components)
+            to=req.customer_phone, template_name=name, components=components)
     return resp.status, resp.message_id, resp.error
 
 
@@ -264,12 +348,10 @@ def run_feedback(db: Session, force: bool = False) -> int:
     _last_check["at"] = time.monotonic()
     if not within_calling_hours(db):
         return 0  # quiet hours: sent when the window opens
-    meta = get_meta_whatsapp_client()
     import asyncio
 
-    tmpl = asyncio.run(meta.get_template_def(TEMPLATE))
-    if not tmpl or str(tmpl.get("status", "")).upper() != "APPROVED":
-        return 0  # template not approved yet: tasks wait (up to MAX_AGE)
+    if not asyncio.run(_pick_template()):
+        return 0  # no feedback template approved yet: tasks wait (up to MAX_AGE)
     done = {tid for (tid,) in db.query(WhatsAppFeedbackRequest.ticket_id)}
     sent = 0
     for t in _completed_tasks(db):
@@ -318,6 +400,8 @@ def apply_feedback_webhook(data: dict[str, Any]) -> int:
                                 answer = {}
                             if str(answer.get("flow_token") or "").startswith("cxl_"):
                                 continue  # an answer to the cancellation reason form (cancel_followup.py), not feedback
+                            if str(answer.get("flow_token") or "").startswith("fbtest_"):
+                                continue  # a test send's form (test-send): never stored on a customer's request
                             req = None
                             if answer.get("flow_token"):
                                 req = db.query(WhatsAppFeedbackRequest).filter_by(flow_token=answer.get("flow_token")).first()
@@ -332,6 +416,9 @@ def apply_feedback_webhook(data: dict[str, Any]) -> int:
                                 req.behaviour_rating = _stars(answer.get("behaviour")) or 5
                                 req.on_time_rating = _stars(answer.get("on_time")) or 5
                                 req.comment = (str(answer.get("comment") or "").strip() or None)
+                                if "share_consent" in answer:
+                                    req.share_consent = str(answer.get("share_consent")).strip().lower() in ("true", "1", "yes")
+                                    req.consent_at = utcnow() if req.share_consent else None
                                 req.reply_message_id = (m.get("id") or "")[:128] or None
                                 req.reply_raw = reply.get("response_json")  # the form answer exactly as Meta sent it
                                 req.status, req.answered_at = "answered", utcnow()
@@ -343,6 +430,18 @@ def apply_feedback_webhook(data: dict[str, Any]) -> int:
                         text_body = ((m.get("text") or {}).get("body") or "").strip() if (m.get("type") == "text" or "text" in m) else ""
                         if text_body and m.get("from"):
                             sender_digits = "".join(c for c in str(m.get("from")) if c.isdigit())[-10:]
+                            link = SOCIAL_LINK.search(text_body)
+                            if link:
+                                # 3. A social media post link for the 50% coupon: kept on the latest request
+                                post_req = (db.query(WhatsAppFeedbackRequest)
+                                            .filter(WhatsAppFeedbackRequest.customer_phone.like(f"%{sender_digits}"),
+                                                    WhatsAppFeedbackRequest.status.in_(("sent", "answered")))
+                                            .order_by(WhatsAppFeedbackRequest.created_at.desc()).first())
+                                if post_req is not None:
+                                    post_req.social_post_url = link.group(0)[:1000]
+                                    post_req.social_post_at = utcnow()
+                                    saved += 1
+                                    continue
                             req = (db.query(WhatsAppFeedbackRequest)
                                    .filter(WhatsAppFeedbackRequest.customer_phone.like(f"%{sender_digits}"),
                                            WhatsAppFeedbackRequest.status.in_(("sent", "sending")))
@@ -447,9 +546,11 @@ async def overview(db: Session = Depends(get_db)) -> dict[str, Any]:
             "overall": _avg([x for r in answered for x in (r.work_rating, r.behaviour_rating, r.on_time_rating)]),
         },
         "distribution": dist,
-        "template": {"name": TEMPLATE, "body": TEMPLATE_BODY, "button": "Give feedback"},
+        "template": {"name": TEMPLATE, "body": template_body(), "button": "Give feedback", "buttons": template_buttons()},
         "form": {"questions": [{"key": k, "label": LABELS[k], "options": [t for _, t in STARS[k]]} for k in LABELS],
-                 "comment_label": "Any concerns? (optional)"},
+                 "comment_label": COMMENT_LABEL, "consent_label": CONSENT_LABEL},
+        "reviews": {"consented": sum(1 for r in answered if r.share_consent),
+                    "social_posts": sum(1 for r in rows if r.social_post_url)},
     }
 
 
@@ -536,6 +637,38 @@ def send_now(ticket_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     if req.status != "sent":
         raise HTTPException(400, req.error or "Meta did not accept the message.")
     return {"ok": True, "status": req.status}
+
+
+class TestSendPayload(BaseModel):
+    phone: str
+
+
+@router.post("/test-send")
+async def test_send(payload: TestSendPayload, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Sends the feedback message (the one customers get now) to one number, filled with a recent completed task.
+    Works while the automation is off; not saved as a feedback request, so it never shows up in the results."""
+    from types import SimpleNamespace
+
+    phone = "".join(c for c in payload.phone if c.isdigit() or c == "+")
+    digits = "".join(c for c in phone if c.isdigit())
+    if len(digits) < 10:
+        raise HTTPException(400, "Enter a full mobile number, e.g. +91 98765 43210.")
+    if len(digits) == 10:
+        phone = f"+91{digits}"
+    t = (db.query(Ticket).filter(func.lower(Ticket.status) == "completed", Ticket.customer_name.isnot(None),
+                                 Ticket.assignee_name.isnot(None))
+         .order_by(Ticket.scheduled_at.desc().nullslast()).first())
+    req = SimpleNamespace(
+        customer_phone=phone, customer_name=t.customer_name if t else "Ravi", task_title=t.title if t else "Ceiling Fan Replacement",
+        category=t.category if t else None, helper_name=t.assignee_name if t else "Anand",
+        flow_token=f"fbtest_{secrets.token_hex(8)}", template=None, ticket_id=None,
+    )
+    # Fresh template status from Meta (the 5-minute cache could still say "in review" right after an edit)
+    get_meta_whatsapp_client()._templates_cache = {"at": 0, "data": []}
+    status, mid, err = await _send(req)
+    if status not in ("sent", "delivered", "simulated"):
+        raise HTTPException(400, f"WhatsApp did not send it: {err or status}")
+    return {"ok": True, "status": status, "template": req.template, "phone": phone}
 
 
 class TestReplyPayload(BaseModel):
@@ -643,6 +776,8 @@ def _feedback_out(r: WhatsAppFeedbackRequest | None, db: Session | None = None) 
             "ratings": {"work": r.work_rating, "behaviour": r.behaviour_rating, "on_time": r.on_time_rating},
             "average": _avg([r.work_rating, r.behaviour_rating, r.on_time_rating]),
             "low": r.status == "answered" and _low(r), "comment": r.comment,
+            "share_consent": r.share_consent, "consent_at": iso(r.consent_at),
+            "social_post_url": r.social_post_url, "social_post_at": iso(r.social_post_at), "template": r.template,
             "sent_at": iso(r.sent_at), "answered_at": iso(r.answered_at)}
 
 
@@ -656,7 +791,9 @@ def tasks_view(when: Literal["today", "previous", "upcoming"] = "today",
     today = (utcnow() + IST).date()
     feedback_by_task = {r.ticket_id: r for r in db.query(WhatsAppFeedbackRequest)}
     buckets: dict[str, list[Ticket]] = {"today": [], "previous": [], "upcoming": []}
-    for t in db.query(Ticket).all():
+    # raw (ExtraHand's full copy of each task) and description are not shown here and are most of the data:
+    # leaving them out makes this list load in under a second instead of 10+ s on the remote database
+    for t in db.query(Ticket).options(defer(Ticket.raw), defer(Ticket.description)).all():
         at = t.scheduled_at or t.created_at
         d = (at + IST).date() if at else today
         buckets["today" if d == today else "previous" if d < today else "upcoming"].append(t)
@@ -741,7 +878,7 @@ def template_example(db: Session = Depends(get_db)) -> dict[str, Any]:
          .order_by(Ticket.scheduled_at.desc().nullslast()).first())
     values = ([_first(t.customer_name, "there"), param_text(t.title or t.category or "service"), _first(t.assignee_name, "our helper")]
               if t else ["Ravi", "Ceiling Fan Replacement", "Anand"])
-    body = TEMPLATE_BODY
+    body = template_body()
     for i, v in enumerate(values, 1):
         body = body.replace("{{%d}}" % i, v)
     return {
@@ -753,9 +890,10 @@ def template_example(db: Session = Depends(get_db)) -> dict[str, Any]:
             {"n": "3", "label": "Helper's first name", "example": values[2]},
         ],
         "filled_body": body,
-        "raw_body": TEMPLATE_BODY,
+        "raw_body": template_body(),
         "footer": "ExtraHand",
         "button": "Give feedback",
+        "buttons": template_buttons(),
     }
 
 

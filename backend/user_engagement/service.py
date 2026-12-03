@@ -329,19 +329,26 @@ def load_orders(db: Session) -> Dict[str, Any]:
 
 
 def _live_dashboard(today, month_start) -> Dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
     from .extrahand_data import customers_summary, helpers_summary, support_summary
 
-    data = live_orders()
+    # each part is cached; when the cache is empty (just after a restart) they are read from ExtraHand at the
+    # same time, so the first visit waits for the slowest part instead of all of them one after the other
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_orders, f_customers = pool.submit(live_orders), pool.submit(customers_summary)
+        f_helpers, f_support = pool.submit(helpers_summary), pool.submit(support_summary)
+        data, customers = f_orders.result(), f_customers.result()
+        helpers, support = f_helpers.result(), f_support.result()
     orders, ex = data["orders"], data["excluded"]
-    customers = customers_summary()
     result = _summarise(orders, today, month_start)
     result.update({
         "total_users": customers["total"],
         "new_users_today": customers["new_today"],
         "new_users_month": customers["new_month"],
         "total_orders_all_time": len(orders),
-        "support": support_summary(),
-        "helpers": {**helpers_summary(), **result["helpers"]},
+        "support": support,
+        "helpers": {**helpers, **result["helpers"]},
         "source": "live",
         "source_note": (f"Live from ExtraHand: real customers only ({len(orders)} customer Works, "
                         f"{customers['total']} customers). Left out: {ex['team_posted_works']} Works posted by the "

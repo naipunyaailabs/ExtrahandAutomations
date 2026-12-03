@@ -74,6 +74,9 @@ export function createWhatsAppService(
     feedbackCommercials: () => get<FbCommercials>("/api/whatsapp/feedback/commercials"),
     feedbackExample: () => get<FbTemplateExample>("/api/whatsapp/feedback/example"),
     feedbackSetup: () => post<WaFeedbackOverview["setup"]>("/api/whatsapp/feedback/setup"),
+    /** Send the feedback message to one number to see it in WhatsApp (not counted in the results) */
+    feedbackTestSend: (phone: string) =>
+      post<{ ok: boolean; status: string; template: string | null; phone: string }>("/api/whatsapp/feedback/test-send", { phone }),
     activateFeedback: () => post<{ active: boolean }>("/api/whatsapp/feedback/activate"),
     deactivateFeedback: () => post<{ active: boolean }>("/api/whatsapp/feedback/deactivate"),
     feedbackCheckNow: () => post<{ sent: number }>("/api/whatsapp/feedback/check-now"),

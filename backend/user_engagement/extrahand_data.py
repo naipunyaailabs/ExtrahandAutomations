@@ -89,6 +89,19 @@ def _get(path: str, params: Dict[str, Any]) -> Dict[str, Any]:
     raise EngagementDataUnavailable(f"GET {path} failed")
 
 
+PAGE_WAVE = 8  # ExtraHand pages read at the same time (it serves at most 50 users per page, ~0.65 s each)
+
+
+def _get_pages(path: str, params: Dict[str, Any], pages: List[int]) -> List[Dict[str, Any]]:
+    """Several pages of one ExtraHand list read in parallel, returned in page order."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not pages:
+        return []
+    with ThreadPoolExecutor(max_workers=min(PAGE_WAVE, len(pages))) as pool:
+        return list(pool.map(lambda pg: _get(path, {**params, "page": pg}), pages))
+
+
 _refreshing: set = set()
 
 
@@ -209,29 +222,35 @@ def _load_customers() -> Dict[str, Any]:
     today = now_ist().date()
     month_start = today.replace(day=1)
     new_today = new_month = 0
-    page, items = 1, extract_list(first)
-    # newest first: read pages until the customers are older than this month
-    while items and page <= 40:
+    pages = min(int((first.get("pagination") or {}).get("pages") or 1), 40)
+    params = {"role": "customer", "limit": 100, "sortBy": "createdAt", "sortOrder": "desc"}
+    batch, page = [first], 1
+    # newest first: read pages (in parallel waves) until the customers are older than this month
+    while batch:
         stop = False
-        for u in items:
-            if u.get("isPaymentTester") or is_test_name(u.get("name")) or set(_user_ids(u)) & tests["ids"]:
-                continue  # test account
-            created = parse_time(u.get("createdAt"))
-            if not created:
-                continue
-            day = created.astimezone(IST).date()
-            if day < month_start:
+        for data in batch:
+            items = extract_list(data)
+            for u in items:
+                if u.get("isPaymentTester") or is_test_name(u.get("name")) or set(_user_ids(u)) & tests["ids"]:
+                    continue  # test account
+                created = parse_time(u.get("createdAt"))
+                if not created:
+                    continue
+                day = created.astimezone(IST).date()
+                if day < month_start:
+                    stop = True
+                    break
+                new_month += 1
+                if day == today:
+                    new_today += 1
+            if stop or not items:
                 stop = True
                 break
-            new_month += 1
-            if day == today:
-                new_today += 1
-        pages = (first.get("pagination") or {}).get("pages") or 1
         if stop or page >= pages:
             break
-        page += 1
-        items = extract_list(_get("/users", {"role": "customer", "page": page, "limit": 100,
-                                             "sortBy": "createdAt", "sortOrder": "desc"}))
+        nxt = list(range(page + 1, min(page + PAGE_WAVE, pages) + 1))
+        batch = _get_pages("/users", params, nxt)
+        page = nxt[-1]
     return {"total": total, "new_today": new_today, "new_month": new_month}
 
 
@@ -247,9 +266,10 @@ def _load_helpers() -> Dict[str, Any]:
     today = now_ist().date()
     month_start = today.replace(day=1)
     total = new_today = new_month = verified = aadhaar = pan = bank = kyc = with_jobs = blocked = 0
-    page = 1
-    while page <= 60:
-        data = _get("/users", {"role": "partner", "page": page, "limit": 100, "sortBy": "createdAt", "sortOrder": "desc"})
+    params = {"role": "partner", "limit": 100, "sortBy": "createdAt", "sortOrder": "desc"}
+    first = _get("/users", {**params, "page": 1})
+    pages = min(int((first.get("pagination") or {}).get("pages") or 1), 60)
+    for data in [first, *_get_pages("/users", params, list(range(2, pages + 1)))]:
         items = extract_list(data)
         for u in items:
             if u.get("isPaymentTester") or is_test_name(u.get("name")):
@@ -268,9 +288,6 @@ def _load_helpers() -> Dict[str, Any]:
             with_jobs += 1 if int(u.get("completedTasks") or 0) > 0 else 0
             blocked += 1 if (u.get("bannedAt") or u.get("suspendedAt")
                              or str(u.get("status") or "active").lower() not in ("active", "")) else 0
-        if page >= ((data.get("pagination") or {}).get("pages") or 1) or not items:
-            break
-        page += 1
     return {"total": total, "new_today": new_today, "new_month": new_month, "verified": verified,
             "aadhaar_verified": aadhaar, "pan_verified": pan, "bank_verified": bank, "kyc_complete": kyc,
             "with_completed_jobs": with_jobs, "blocked": blocked}

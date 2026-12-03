@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { motion } from "framer-motion";
 import {
   BadgeCheck,
@@ -16,6 +16,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { api } from "../api";
+import { usePoll } from "../hooks";
 import type { EngagementDashboardSummary } from "../types";
 import { TopCitiesCard } from "./TopCitiesCard";
 
@@ -74,31 +75,21 @@ function Kpi({
 }
 
 export const ReportsPage: React.FC = () => {
-  const [data, setData] = useState<EngagementDashboardSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  // usePoll keeps the last data while you visit other modules, so coming back shows it at once and refreshes it
+  // in the background (ExtraHand itself is re-read by the backend every 5 minutes)
+  const poll = usePoll<EngagementDashboardSummary>(() => api.engagement.dashboard(), 60000);
+  const data = poll.data;
+  const error = poll.error;
+  const [loading, setLoading] = useState(false);
   const load = async () => {
+    setLoading(true);
     try {
-      setLoading(true);
-      setError(null);
-      setData(await api.engagement.dashboard());
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load the dashboard");
+      await poll.refresh();
     } finally {
       setLoading(false);
     }
   };
-
-  // Load now, then follow the backend's refresh interval (ExtraHand is read every 5 minutes)
-  useEffect(() => {
-    load();
-  }, []);
-  useEffect(() => {
-    const every = (data?.refresh_seconds ?? 300) * 1000;
-    const timer = setInterval(load, every);
-    return () => clearInterval(timer);
-  }, [data?.refresh_seconds]);
+  const busy = loading || (!data && !error);
 
   const today = data ? new Date(`${data.today}T00:00:00+05:30`) : new Date();
   const dayNumber = today.toLocaleDateString("en-IN", { day: "2-digit", timeZone: "Asia/Kolkata" });
@@ -106,7 +97,8 @@ export const ReportsPage: React.FC = () => {
   const todayLabel = data?.today_label ?? today.toLocaleDateString("en-IN", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
   const monthName = today.toLocaleDateString("en-IN", { month: "long", timeZone: "Asia/Kolkata" });
   const live = data?.source === "live";
-  const n = (v?: number | null) => (v ?? 0).toLocaleString("en-IN");
+  // while the first reply is on its way show "…", never a fake 0
+  const n = (v?: number | null) => (data ? (v ?? 0).toLocaleString("en-IN") : "…");
 
   return (
     <div style={{ padding: "1.25rem 1.5rem", maxWidth: "1440px", margin: "0 auto" }}>
@@ -158,15 +150,15 @@ export const ReportsPage: React.FC = () => {
         <button
           type="button"
           onClick={load}
-          disabled={loading}
+          disabled={busy}
           title="Reload the dashboard"
           style={{
             display: "inline-flex", alignItems: "center", gap: "6px", padding: "7px 12px", borderRadius: "8px",
             border: "1px solid var(--border)", background: "#ffffff", color: "var(--text)", fontSize: "12px",
-            fontWeight: 600, cursor: loading ? "wait" : "pointer",
+            fontWeight: 600, cursor: busy ? "wait" : "pointer",
           }}
         >
-          <RefreshCw size={13} className={loading ? "spin" : ""} style={{ color: "#2563eb" }} />
+          <RefreshCw size={13} className={busy ? "spin" : ""} style={{ color: "#2563eb" }} />
           Refresh
         </button>
       </div>
@@ -174,6 +166,11 @@ export const ReportsPage: React.FC = () => {
       {error && (
         <div style={{ padding: "0.7rem 1rem", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "10px", color: "#b91c1c", fontSize: "13px", fontWeight: 600, marginBottom: "1rem" }}>
           {error}
+        </div>
+      )}
+      {!data && !error && (
+        <div style={{ padding: "0.6rem 1rem", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "10px", color: "#1e40af", fontSize: "12.5px", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "8px" }}>
+          <RefreshCw size={13} className="spin" /> Loading live ExtraHand data… the first load after a server restart takes about 20 seconds.
         </div>
       )}
       {data && !live && (
@@ -197,10 +194,10 @@ export const ReportsPage: React.FC = () => {
           />
           <Kpi
             label="New Today"
-            value={data?.new_users_today != null ? n(data.new_users_today) : "—"}
+            value={data?.new_users_today != null ? n(data.new_users_today) : data ? "—" : "…"}
             icon={<UserPlus size={14} />}
             tint={{ fg: "#0891b2", bg: "#ecfeff", border: "#cffafe" }}
-            note={data?.new_users_today != null ? "Customers who registered today" : "Needs live ExtraHand data"}
+            note={data?.new_users_today != null ? "Customers who registered today" : data ? "Needs live ExtraHand data" : "Loading…"}
           />
           <Kpi
             label="Active This Month"
@@ -225,7 +222,7 @@ export const ReportsPage: React.FC = () => {
           />
           <Kpi
             label="Support Tickets"
-            value={data?.support?.available ? n(data.support.open) : "—"}
+            value={data?.support?.available ? n(data.support.open) : data ? "—" : "…"}
             icon={<Headphones size={14} />}
             tint={{ fg: "#db2777", bg: "#fdf2f8", border: "#fce7f3" }}
             note={
@@ -244,26 +241,26 @@ export const ReportsPage: React.FC = () => {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: "0.75rem" }}>
             <Kpi
               label="Total Helpers"
-              value={data?.helpers?.total != null ? n(data.helpers.total) : "—"}
+              value={data?.helpers?.total != null ? n(data.helpers.total) : data ? "—" : "…"}
               icon={<Wrench size={14} />}
               tint={{ fg: "#2563eb", bg: "#eff6ff", border: "#dbeafe" }}
               note={data?.helpers?.new_month != null ? `${n(data.helpers.new_month)} joined in ${monthName}` : "Registered helpers"}
             />
             <Kpi
               label="Verified Helpers"
-              value={data?.helpers?.kyc_complete != null ? n(data.helpers.kyc_complete) : "—"}
+              value={data?.helpers?.kyc_complete != null ? n(data.helpers.kyc_complete) : data ? "—" : "…"}
               icon={<BadgeCheck size={14} />}
               tint={{ fg: "#15803d", bg: "#f0fdf4", border: "#dcfce7" }}
               note={data?.helpers?.kyc_complete != null && data.helpers.total
                 ? `Aadhaar, PAN and bank all verified · ${Math.round((data.helpers.kyc_complete / data.helpers.total) * 100)}% of helpers`
-                : "Needs live ExtraHand data"}
+                : data ? "Needs live ExtraHand data" : "Loading…"}
             />
             <Kpi
               label="New Today"
-              value={data?.helpers?.new_today != null ? n(data.helpers.new_today) : "—"}
+              value={data?.helpers?.new_today != null ? n(data.helpers.new_today) : data ? "—" : "…"}
               icon={<UserPlus size={14} />}
               tint={{ fg: "#0891b2", bg: "#ecfeff", border: "#cffafe" }}
-              note={data?.helpers?.new_today != null ? "Helpers who registered today" : "Needs live ExtraHand data"}
+              note={data?.helpers?.new_today != null ? "Helpers who registered today" : data ? "Needs live ExtraHand data" : "Loading…"}
             />
             <Kpi
               label="Active This Month"

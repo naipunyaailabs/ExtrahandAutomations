@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     extrahand_mock_fallback: bool = False
     # Write a helper assigned here (accepted on our call / WhatsApp YES) to ExtraHand as well
     extrahand_push_assignments: bool = True
+    # Fixed token ExtraHand gave for the notification APIs (POST /notifications/broadcasts, GET /notifications/recipients/search)
+    extrahand_notify_token: str = ""
 
     # Matching
     match_radius_km: float = 10.0
@@ -173,6 +175,11 @@ class Settings(BaseSettings):
     auth_session_hours: int = 8
     auth_remember_days: int = 30
 
+    # Review request in the feedback message after a task (Reviews & Feedback): "Rate us" buttons and the social page
+    # to tag for the 50% coupon. Empty links = no button for it.
+    feedback_google_review_url: str = ""
+    feedback_app_review_url: str = ""  # one link that opens the Play Store / App Store
+    brand_social_handle: str = "@ExtraHand"
     # Public brand links used in messages, posters and the UI
     website_url: str = "https://extrahand.in"
     # Logo shown on posters (a file in frontend/public, or a full URL)

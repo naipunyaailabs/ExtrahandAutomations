@@ -188,6 +188,8 @@ export interface TicketDetail extends Ticket {
   events: EventItem[];
   /** Latest WhatsApp task alert per helper phone (last 10 digits). */
   whatsapp_alerts?: Record<string, { status: string; at: string | null; error: string | null; template: string | null }>;
+  /** Task Alert pop-ups sent for this task: one entry per helper (ExtraHand uid) */
+  popup_alerts?: { uid: string; name: string; phone: string; status: "scheduled" | "sending" | "sent" | "failed" | "missed" | "stopped"; at: string | null; error: string; popup_id: number; campaign_id: string; title: string; wave?: number }[];
 }
 
 export interface Stats {
@@ -1320,7 +1322,14 @@ export interface WaFeedbackOverview {
   setup: {
     flow: { id: string | null; status: string; error?: string };
     template: { status: string; category?: string; rejected_reason?: string | null; error?: string };
+    /** the previous feedback message, sent until the new one is approved */
+    old_template?: { status: string; category?: string; rejected_reason?: string | null; error?: string };
     ready: boolean;
+    /** the template customers get right now (null: none approved) */
+    sending?: string | null;
+    /** the template in Meta lacks the review links set in backend/.env */
+    needs_update?: boolean;
+    links_set?: boolean;
   };
   /** last time any Meta webhook reached the app; answers only arrive through it */
   webhook_last_seen: string | null;
@@ -1328,9 +1337,13 @@ export interface WaFeedbackOverview {
   response_rate: number;
   averages: WaFeedbackRatings & { overall: number | null };
   distribution: Record<"1" | "2" | "3" | "4" | "5", number>;
-  template: { name: string; body: string; button: string };
-  form: { questions: { key: keyof WaFeedbackRatings; label: string; options: string[] }[]; comment_label: string };
+  template: { name: string; body: string; button: string; buttons?: FbTemplateButton[] };
+  form: { questions: { key: keyof WaFeedbackRatings; label: string; options: string[] }[]; comment_label: string; consent_label?: string };
+  /** reviews customers allowed us to share, and social media posts they sent for the 50% coupon */
+  reviews?: { consented: number; social_posts: number };
 }
+
+export interface FbTemplateButton { type: "FLOW" | "URL"; text: string; url?: string }
 
 export type FbWhen = "today" | "previous" | "upcoming";
 export type FbTaskState = "completed" | "in_progress" | "open" | "cancelled";
@@ -1390,6 +1403,13 @@ export interface FbTaskFeedback {
   average: number | null;
   low: boolean;
   comment: string | null;
+  /** ticked "ExtraHand may share my review" in the form (null: not asked) */
+  share_consent?: boolean | null;
+  consent_at?: string | null;
+  /** social media post link the customer sent for the 50% coupon */
+  social_post_url?: string | null;
+  social_post_at?: string | null;
+  template?: string | null;
   sent_at: string | null;
   answered_at: string | null;
 }
@@ -1430,6 +1450,7 @@ export interface FbTemplateExample {
   raw_body: string;
   footer: string;
   button: string;
+  buttons?: FbTemplateButton[];
 }
 
 export type WaFeedbackTab = "all" | "awaiting" | "received" | "low" | "commented" | "five_star" | "not_sent" | "skipped";
@@ -1850,6 +1871,67 @@ export interface EngagementRegions {
   active_days?: number;
   active_known?: boolean;
   states?: RegionState[];
+}
+
+/* ------------------------------------------------------------------ In-App Pop-up Notifications (Advertisement) */
+
+export type AdPopupAudience = "helper" | "customer";
+/** city / area: customers of a city (or one area of it); work_area: helpers; selected: picked users; all: every user */
+export type AdPopupTarget = "city" | "area" | "work_area" | "selected" | "all";
+
+export interface AdRecipient { uid: string; name: string; phone: string; role?: string }
+
+export interface AdPopup {
+  id: number;
+  city: string;
+  state: string;
+  audience: AdPopupAudience;
+  target: AdPopupTarget;
+  area: string;
+  work_area: string;
+  user_ids: string[];
+  recipients: AdRecipient[];
+  date: string;
+  send_time: string;
+  title: string;
+  message: string;
+  status: "scheduled" | "sending" | "sent" | "failed" | "missed" | "stopped";
+  sent_at: string;
+  campaign_id: string;
+  recipient_count: number;
+  error: string;
+  /** Task Alerts: the customer's new task this pop-up was sent for ('' = not a task alert) */
+  task_id?: string;
+  /** Task Alerts: 1 = verified helpers at once, 2 = the other helpers 10 minutes later */
+  wave?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Task Alerts: pop-up to the nearest helpers when a customer posts a task */
+export interface AdTaskAlertSettings {
+  active: boolean; max_helpers: number; since: string | null; mode: "test" | "live"; test_max_users: number; connected: boolean;
+  checked_at: string; error: string; wave2_minutes: number;
+  counts: { tasks: number; sent: number; failed: number; stopped: number; helpers: number };
+}
+
+/** Task Alerts pop-up text (Calling Agent → Templates) */
+export interface AdTaskAlertTemplate {
+  title: string; message: string; default_title: string; default_message: string;
+  placeholders: { key: string; label: string; example: string }[];
+  preview: { title: string; message: string };
+  wave2_minutes: number;
+}
+
+export interface AdDelivery { delivered: number; failed: number; recipients: number; status: string; reason: string }
+export interface AdPopupHistory { items: AdPopup[]; delivery: Record<string, AdDelivery>; delivery_error: string }
+
+export interface AdPopupSettings { mode: "test" | "live"; connected: boolean; test_max_users: number }
+export interface AdRecipientPage { users: AdRecipient[]; total: number; page: number; pages: number }
+
+export interface AdPopupBody {
+  city?: string; state?: string; audience: AdPopupAudience; target: AdPopupTarget; area?: string; work_area?: string;
+  recipients?: AdRecipient[]; date?: string; send_time?: string; title: string; message: string;
 }
 
 /* ------------------------------------------------------------------ Task-Seeding Agent (Advertisement) */

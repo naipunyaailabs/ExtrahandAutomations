@@ -425,15 +425,24 @@ class MetaWhatsAppClient:
         waba_id = settings.meta_wa_business_account_id
         if not waba_id or not self.access_token:
             return []
-        endpoint = f"{self.base_url}/{waba_id}/message_templates"
+        # Meta pages the list (25 a page by default): ask for big pages and follow "next" so no template is missed
+        url: Optional[str] = f"{self.base_url}/{waba_id}/message_templates"
+        params: Optional[dict] = {"limit": 200}
+        out: list[dict] = []
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                res = await client.get(endpoint, headers=self._headers())
-                if res.status_code == 200:
-                    return res.json().get("data", [])
+                for _ in range(10):
+                    res = await client.get(url, headers=self._headers(), params=params)
+                    if res.status_code != 200:
+                        break
+                    body = res.json()
+                    out.extend(body.get("data", []))
+                    url, params = (body.get("paging") or {}).get("next"), None  # "next" already has the query
+                    if not url:
+                        break
         except Exception as e:
             logger.warning("Failed to fetch templates from Meta: %s", e)
-        return []
+        return out
 
     async def delete_template(self, name: str) -> Dict[str, Any]:
         """Permanently deletes a message template (all its languages) from the WhatsApp Business Account."""

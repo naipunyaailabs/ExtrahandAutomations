@@ -509,6 +509,13 @@ class WhatsAppFeedbackRequest(Base):
     # The customer's reply exactly as Meta delivered it (webhook message id + the form's raw response_json)
     reply_message_id: Mapped[str | None] = mapped_column(String(128))
     reply_raw: Mapped[str | None] = mapped_column(Text)
+    template: Mapped[str | None] = mapped_column(String(80))  # which feedback template was sent
+    # Review sharing: the customer ticked "ExtraHand may share my review" in the form (None = not asked / old form)
+    share_consent: Mapped[bool | None] = mapped_column(Boolean)
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Social media post the customer sent back for the 50% coupon (link as typed)
+    social_post_url: Mapped[str | None] = mapped_column(Text)
+    social_post_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime)
