@@ -102,3 +102,35 @@ def test_search_and_reach(client, notify):
     res = client.get("/api/advestiment/popups/recipients", params={"audience": "customer", "search": "98480"}).json()
     assert res["users"][0]["uid"] == "u1"
     assert client.get("/api/advestiment/popups/reach", params={"audience": "customer", "target": "city", "city": "Siddipet"}).json() == {"total": 37}
+
+
+def test_city_switched_off_holds_its_popups(client, notify):
+    sent, _ = notify
+    popups.set_mode("live")
+    out = client.put("/api/advestiment/popups/cities", json={"city": " siddipet ", "on": False}).json()
+    assert out["off"] == ["siddipet"] and out["cities"]["siddipet"]["on"] is False
+    made = client.post("/api/advestiment/popups", json=CITY).json()
+    r = client.post(f"/api/advestiment/popups/{made['id']}/send")
+    assert r.status_code == 400 and "off for Siddipet" in r.json()["detail"] and not sent
+    # Picked by hand (Send to Users): still goes out
+    hand = {**CITY, "target": "selected", "recipients": [{"uid": "u1"}]}
+    assert client.post("/api/advestiment/popups/send-now", json=hand).json()["status"] == "sent"
+    # Another city is not touched; on again → sends
+    assert client.post("/api/advestiment/popups/send-now", json={**CITY, "city": "Warangal"}).json()["status"] == "sent"
+    out = client.put("/api/advestiment/popups/cities", json={"city": "Siddipet", "on": True}).json()
+    assert out["off"] == [] and out["cities"]["siddipet"]["on"] and out["cities"]["siddipet"]["sent"] == 1
+    assert out["cities"]["siddipet"]["planned"] == 1
+    assert client.post(f"/api/advestiment/popups/{made['id']}/send").json()["status"] == "sent"
+
+
+def test_city_off_holds_task_popups(client, notify):
+    from marketing import assign_popups
+    from tests.factories import make_ticket
+    from app.database import SessionLocal
+
+    popups.set_city("Hyderabad", False)
+    with SessionLocal() as db:
+        t = make_ticket(db, id="tc", customer_id="cust", city="Hyderabad")
+        db.commit()
+        row = assign_popups.notify_customer(t)
+    assert row["status"] == "failed" and "off for Hyderabad" in row["error"] and not notify[0]

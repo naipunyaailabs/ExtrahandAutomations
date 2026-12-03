@@ -189,6 +189,13 @@ export interface TicketDetail extends Ticket {
   /** Latest WhatsApp task alert per helper phone (last 10 digits). */
   whatsapp_alerts?: Record<string, { status: string; at: string | null; error: string | null; template: string | null }>;
   /** Task Alert pop-ups sent for this task: one entry per helper (ExtraHand uid) */
+  /** The latest "helper assigned" pop-up sent to the customer (null = none). */
+  customer_popup?: {
+    popup_id: number; status: "scheduled" | "sending" | "sent" | "failed" | "missed" | "stopped";
+    delivery: "not_sent" | "sending" | "sent" | "delivered" | "not_delivered"; delivery_reason: string; delivery_error: string;
+    at: string | null; error: string; campaign_id: string; title: string; message: string; helper_uid: string;
+    customer: string; count: number;
+  } | null;
   popup_alerts?: { uid: string; name: string; phone: string; status: "scheduled" | "sending" | "sent" | "failed" | "missed" | "stopped"; at: string | null; error: string; popup_id: number; campaign_id: string; title: string; wave?: number }[];
 }
 
@@ -1904,6 +1911,8 @@ export interface AdPopup {
   task_id?: string;
   /** Task Alerts: 1 = verified helpers at once, 2 = the other helpers 10 minutes later */
   wave?: number;
+  /** "" = ordinary, "helper_assigned", "weekend" (Saturday Good Morning from Pop-up Templates) */
+  kind?: string;
   created_at: string;
   updated_at: string;
 }
@@ -1923,11 +1932,44 @@ export interface AdTaskAlertTemplate {
   wave2_minutes: number;
 }
 
+/** Helper assigned: the pop-up the customer gets with who is coming (Templates → Helper assigned). */
+export interface AdAssignPopup {
+  active: boolean; connected: boolean; mode: "test" | "live";
+  title: string; message: string; default_title: string; default_message: string;
+  placeholders: { key: string; label: string; example: string }[];
+  preview: { title: string; message: string };
+  counts: { sent: number; failed: number };
+}
+
+/** Regions page: each city's pop-up switch and counts (key = lower-case city name). */
+export interface AdPopupCityState { on: boolean; planned: number; sent: number; last_sent: string }
+export interface AdPopupCities { cities: Record<string, AdPopupCityState>; off: string[] }
+
 export interface AdDelivery { delivered: number; failed: number; recipients: number; status: string; reason: string }
 export interface AdPopupHistory { items: AdPopup[]; delivery: Record<string, AdDelivery>; delivery_error: string }
 
 export interface AdPopupSettings { mode: "test" | "live"; connected: boolean; test_max_users: number }
 export interface AdRecipientPage { users: AdRecipient[]; total: number; page: number; pages: number }
+
+/** Pop-up Templates: ready-made texts picked when planning or sending a pop-up. */
+export interface AdPopupTemplate { id: number; name: string; title: string; message: string; used_at: string; planned_on: string[]; created_at: string; updated_at: string }
+/** One Saturday of the Good Morning plan, as the Regions calendar shows it. */
+export interface AdWeekendDay {
+  date: string; planned: boolean; skipped: boolean; template_id: number | null; template_name: string;
+  title: string; message: string; custom: boolean; editable: boolean; sent_cities: number; failed_cities: number; users: number;
+}
+export interface AdWeekendPlan { active: boolean; send_at: string; saturdays: AdWeekendDay[] }
+export interface AdWeekendPlanBody { template_id?: number; title?: string; message?: string; skipped?: boolean }
+/** Saturday Good Morning: the next template to every customer of the cities on, Saturdays 09:00 (India). */
+export interface AdWeekendPopups {
+  active: boolean; connected: boolean; mode: "test" | "live"; send_at: string; next_run: string;
+  next_template: { id: number; name: string; title: string } | null;
+  next_skipped: boolean; planned: { date: string; template_id: number | null }[];
+  cities: string[] | null; used: number;
+  last: { date: string; template_id?: number; template_name?: string; sent_cities: string[];
+    failed_cities: { city: string; error: string }[]; users: number; note: string } | null;
+}
+export interface AdPopupTemplateBody { name: string; title: string; message: string }
 
 export interface AdPopupBody {
   city?: string; state?: string; audience: AdPopupAudience; target: AdPopupTarget; area?: string; work_area?: string;

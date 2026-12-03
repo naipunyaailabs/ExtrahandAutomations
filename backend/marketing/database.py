@@ -152,6 +152,9 @@ ad_popups = Table(
     Column("error", Text, default=""),
     Column("task_id", String(64), default="", index=True),  # Task Alerts: the new task this pop-up was sent for
     Column("wave", Integer, default=1),  # Task Alerts: 1 = verified helpers at once, 2 = the rest 10 minutes later
+    # "" = an ordinary pop-up or a Task Alert; "helper_assigned" = the customer told who was assigned (assign_popups.py)
+    Column("kind", String(30), default=""),
+    Column("helper_uid", String(64), default=""),  # helper_assigned: the helper the pop-up was about
     Column("created_at", String(32)),
     Column("updated_at", String(32)),
 )

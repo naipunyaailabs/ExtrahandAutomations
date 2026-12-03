@@ -36,6 +36,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MODE_KEY = "popup_sending_mode"
+CITY_OFF_KEY = "popup_cities_off"  # JSON list of the cities switched off on the Regions page
 TEST_MAX_USERS = 5
 Audience = Literal["helper", "customer"]
 Target = Literal["city", "area", "work_area", "selected", "all"]
@@ -140,10 +141,43 @@ def _check_target(values: dict) -> None:
         raise HTTPException(400, "Helpers are reached by work area, not city / area")
 
 
+def _city_key(city: str) -> str:
+    return " ".join((city or "").split()).lower()
+
+
+def off_cities() -> set[str]:
+    """Cities whose pop-ups are switched off on the Regions page (lower-case names)."""
+    with SessionLocal() as db:
+        row = db.get(AppSetting, CITY_OFF_KEY)
+    try:
+        return {_city_key(c) for c in json.loads(row.value or "[]")} if row else set()
+    except ValueError:
+        return set()
+
+
+def city_on(city: str) -> bool:
+    return _city_key(city) not in off_cities() if city else True
+
+
+def set_city(city: str, on: bool) -> set[str]:
+    off = off_cities()
+    (off.discard if on else off.add)(_city_key(city))
+    with SessionLocal() as db:
+        row = db.get(AppSetting, CITY_OFF_KEY) or AppSetting(key=CITY_OFF_KEY)
+        row.value = json.dumps(sorted(off))
+        db.add(row)
+        db.commit()
+    return off
+
+
 def _blocked_reason(row: dict) -> str:
     """Why this notification may not go out now ('' = it may)."""
     if not notify_client.connected():
         return "ExtraHand notifications are not connected (EXTRAHAND_MODE=live and EXTRAHAND_NOTIFY_TOKEN needed)."
+    # A city switched off: its city / area notifications and its task pop-ups (Task Alerts, Helper assigned) are held.
+    # Sends to users picked by hand (Send to Users) still go out.
+    if row.get("city") and (row["target"] in ("city", "area") or row.get("task_id")) and not city_on(row["city"]):
+        return f"Pop-ups are off for {row['city']}. Turn the city on in In-App Popup → Regions."
     if get_mode() == "test":
         if row["target"] != "selected":
             return "Test mode is on: only sends to specific users go out. Switch Sending mode to Live to send to a whole city or area."
@@ -257,6 +291,45 @@ def reach(audience: Audience, target: Target, city: str = "", area: str = "", wo
         return {"total": None, "error": str(e)}
 
 
+# ------------------------------------------------------------------ cities on / off (Regions page)
+class CitySwitch(BaseModel):
+    city: str = Field(min_length=1, max_length=120)
+    on: bool
+
+
+def _cities_out() -> dict:
+    """Per city (lower-case key): on / off, notifications planned from today, sent in the last 30 days, last sent."""
+    init_advestiment_db()
+    today = _now_ist().strftime("%Y-%m-%d")
+    month_ago = (_now_ist() - timedelta(days=30)).strftime("%Y-%m-%d")
+    off = off_cities()
+    out: dict[str, dict] = {c: {"on": False, "planned": 0, "sent": 0, "last_sent": ""} for c in off}
+    with engine.connect() as conn:
+        rows = conn.execute(select(ad_popups.c.city, ad_popups.c.status, ad_popups.c.date, ad_popups.c.sent_at)
+                            .where(ad_popups.c.city != "", ad_popups.c.date >= month_ago)).all()
+    for city, status, date, sent_at in rows:
+        key = _city_key(city)
+        d = out.setdefault(key, {"on": key not in off, "planned": 0, "sent": 0, "last_sent": ""})
+        if status == "scheduled" and date >= today:
+            d["planned"] += 1
+        elif status == "sent":
+            d["sent"] += 1
+            d["last_sent"] = max(d["last_sent"], sent_at or "")
+    return {"cities": out, "off": sorted(off)}
+
+
+@router.get("/cities")
+def popup_cities():
+    return _cities_out()
+
+
+@router.put("/cities")
+def switch_city(payload: CitySwitch):
+    set_city(payload.city, payload.on)
+    log.info("[Popups] city %s switched %s", payload.city, "on" if payload.on else "off")
+    return _cities_out()
+
+
 # ------------------------------------------------------------------ notifications
 @router.get("")
 async def list_popups(city: str, audience: Optional[str] = None, year: Optional[int] = None, month: Optional[int] = None):
@@ -326,12 +399,12 @@ def create_and_send(payload: PopupPayload):
         raise
 
 
-@router.post("/{popup_id}/send")
+@router.post("/{popup_id:int}/send")
 def send_now(popup_id: int):
     return send_popup(popup_id)
 
 
-@router.put("/{popup_id}")
+@router.put("/{popup_id:int}")
 async def update_popup(popup_id: int, payload: PopupUpdate):
     init_advestiment_db()
     fields = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.model_dump(exclude_none=True).items()}
@@ -356,7 +429,7 @@ async def update_popup(popup_id: int, payload: PopupUpdate):
         return _row(_get(conn, popup_id))
 
 
-@router.delete("/{popup_id}")
+@router.delete("/{popup_id:int}")
 async def delete_popup(popup_id: int):
     init_advestiment_db()
     with engine.begin() as conn:

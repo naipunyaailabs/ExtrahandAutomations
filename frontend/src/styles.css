@@ -5926,3 +5926,11 @@ select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 4px 
 .topbar-v2 .user-avatar-badge:not(.lg) { width: 32px; height: 32px; font-size: 13px; }
 .topbar-v2 .user-topbar-name { font-size: 0.88rem; }
 .topbar-v2 .user-topbar-role { font-size: 0.72rem; }
+
+/* Task page → Assigned helper: the "helper assigned" pop-up sent to the customer */
+.td-cpopup { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.td-cpopup-pill { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #f1f5f9; color: #475569; }
+.td-cpopup-pill.ok { background: #dcfce7; color: #15803d; }
+.td-cpopup-pill.info { background: #dbeafe; color: #1d4ed8; }
+.td-cpopup-pill.bad { background: #fee2e2; color: #b91c1c; }
+.td-cpopup-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

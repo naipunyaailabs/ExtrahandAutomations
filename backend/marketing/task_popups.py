@@ -326,7 +326,8 @@ def alert_text(task: dict) -> tuple[str, str]:
 def _task_rows(task_id: str) -> list[dict]:
     with engine.connect() as conn:
         return [popups._row(r) for r in conn.execute(
-            select(ad_popups).where(ad_popups.c.task_id == task_id).order_by(ad_popups.c.id)).all()]
+            select(ad_popups).where(ad_popups.c.task_id == task_id, ad_popups.c.audience == "helper")
+            .order_by(ad_popups.c.id)).all()]
 
 
 def _save_and_send(task: dict, wave: int, helpers: list[dict], error: str, status: str = "") -> dict:
@@ -400,7 +401,7 @@ def _due_second_waves(now: datetime) -> list[tuple[str, set[str]]]:
     cutoff = (now - WAVE2_AFTER).strftime("%Y-%m-%d %H:%M:%S")
     with engine.connect() as conn:
         rows = conn.execute(select(ad_popups.c.task_id, ad_popups.c.wave, ad_popups.c.created_at, ad_popups.c.user_ids)
-                            .where(ad_popups.c.task_id != "")).all()
+                            .where(ad_popups.c.task_id != "", ad_popups.c.audience == "helper")).all()
     by_task: dict[str, dict] = {}
     for task_id, wave, created, user_ids in rows:
         d = by_task.setdefault(task_id, {"waves": set(), "first": None, "uids": set()})
@@ -474,7 +475,8 @@ class TemplatePayload(BaseModel):
 def _settings_out() -> dict:
     init_advestiment_db()
     with engine.connect() as conn:
-        rows = [popups._row(r) for r in conn.execute(select(ad_popups).where(ad_popups.c.task_id != "")).all()]
+        rows = [popups._row(r) for r in conn.execute(select(ad_popups).where(
+            ad_popups.c.task_id != "", ad_popups.c.audience == "helper")).all()]
     since = _since()
     return {
         "active": is_active(), "max_helpers": max_helpers(), "since": since.isoformat() if since else None,

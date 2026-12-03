@@ -38,7 +38,6 @@ import {
   ReceiptIndianRupee,
   Megaphone,
   SlidersHorizontal,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -177,13 +176,8 @@ const AGENTS: Record<AgentKind, { title: string; subtitle: string; icon: LucideI
         items: [
           { to: "/popups", label: "Regions", icon: BellRing, match: ["/popups/city"] },
           { to: "/popups/send", label: "Send to Users", icon: Send },
+          { to: "/popups/templates", label: "Pop-up Templates", icon: FileText },
           { to: "/popups/history", label: "Notification History", icon: History },
-        ],
-      },
-      {
-        title: "Task Alerts",
-        items: [
-          { to: "/popups/task-alerts", label: "New Task → Helpers", icon: Zap },
         ],
       },
     ],

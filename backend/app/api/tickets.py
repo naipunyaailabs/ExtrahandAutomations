@@ -211,7 +211,19 @@ def get_ticket(ticket_id: str, db: Session = Depends(get_db)):
     d["events"] = [event_out(e) for e in db.query(Event).filter_by(ticket_id=t.id).order_by(Event.id.desc()).limit(200)]
     d["whatsapp_alerts"] = helper_whatsapp_alerts(db, t.id)
     d["popup_alerts"] = helper_popup_alerts(t.id)
+    d["customer_popup"] = customer_assigned_popup(t.id)
     return d
+
+
+def customer_assigned_popup(ticket_id: str) -> dict | None:
+    """The "helper assigned" pop-up sent to the customer (latest), with whether it reached the phone."""
+    try:
+        from marketing.assign_popups import for_task
+
+        return for_task(ticket_id)
+    except Exception:  # noqa: BLE001 - the task page still works without it
+        log.exception("could not read the customer pop-up of task %s", ticket_id)
+        return None
 
 
 def helper_popup_alerts(ticket_id: str) -> list[dict]:

@@ -145,11 +145,23 @@ def tick() -> None:
         except Exception:  # noqa: BLE001
             log.exception("pop-up notifications step failed")
         try:
+            from marketing.popup_templates import run_weekend_popups
+
+            run_weekend_popups()  # Saturday 09:00: the next pop-up template to every customer of the cities on
+        except Exception:  # noqa: BLE001
+            log.exception("Saturday pop-ups step failed")
+        try:
             from marketing.task_popups import run_task_popups
 
             run_task_popups()  # Task Alerts: pop-up to the nearest helpers when a customer posts a task (own switch)
         except Exception:  # noqa: BLE001
             log.exception("task alert pop-ups step failed")
+        try:
+            from marketing.assign_popups import run_assign_popups
+
+            run_assign_popups()  # Helper assigned: pop-up to the customer with who is coming (own switch)
+        except Exception:  # noqa: BLE001
+            log.exception("helper-assigned pop-ups step failed")
         try:
             from whatsapp.feedback import run_feedback
 

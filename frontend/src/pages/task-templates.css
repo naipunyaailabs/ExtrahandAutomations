@@ -59,3 +59,9 @@
   .tt-steps { grid-template-columns: 1fr 1fr; }
   .tt-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Helper assigned (customer): on / off row */
+.tt-switch-row { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
+.tt-switch-row h3 { margin-top: 0; }
+.tt-switch-row .tt-btn { flex: none; }
+.tt-note.warn { color: #b45309; }

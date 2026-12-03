@@ -44,7 +44,7 @@ import BulkCallingPage from "./pages/BulkCallingPage";
 import WhatsAppPage from "./pages/WhatsAppPage";
 import AdvertisementPage from "./pages/AdvertisementPage";
 import { TaskTemplatesPage } from "./pages/TaskTemplates";
-import { OldPopupRedirect, PopupCityPage, PopupHistoryPage, PopupRegionsPage, PopupSendPage } from "./pages/PopupNotifications";
+import { OldPopupRedirect, PopupCityPage, PopupHistoryPage, PopupRegionsPage, PopupSendPage, PopupTemplatesPage } from "./pages/PopupNotifications";
 import PricingPage from "./pages/PricingPage";
 import PriceComparisonPage from "./pages/Pricing";
 import { setBranding } from "./branding";
@@ -224,6 +224,7 @@ function AuthedApp() {
           <Route path="/popups" element={<PopupRegionsPage />} />
           <Route path="/popups/city/:city" element={<PopupCityPage />} />
           <Route path="/popups/send" element={<PopupSendPage />} />
+          <Route path="/popups/templates" element={<PopupTemplatesPage />} />
           <Route path="/popups/history" element={<PopupHistoryPage />} />
           <Route path="/popups/task-alerts" element={<PopupHistoryPage taskAlerts />} />
           <Route path="/advertisement/popups/*" element={<OldPopupRedirect />} />

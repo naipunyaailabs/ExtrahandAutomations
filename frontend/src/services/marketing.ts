@@ -4,7 +4,8 @@
  */
 
 import type {
-  AdPopup, AdPopupAudience, AdPopupBody, AdPopupHistory, AdPopupSettings, AdPopupTarget, AdTaskAlertSettings, AdTaskAlertTemplate, AdRecipientPage, AdCommercialReport, AdRates, CityEvent, CitySummary, FestivalFinderStatus, FestivalWhatsAppStatus, PosterAgentStatus, PosterInfo, PosterScanStatus,
+  AdPopup, AdPopupAudience, AdPopupBody, AdPopupHistory, AdPopupSettings, AdPopupTarget, AdTaskAlertSettings, AdTaskAlertTemplate,
+  AdAssignPopup, AdPopupCities, AdPopupTemplate, AdPopupTemplateBody, AdWeekendPopups, AdWeekendDay, AdWeekendPlan, AdWeekendPlanBody, AdRecipientPage, AdCommercialReport, AdRates, CityEvent, CitySummary, FestivalFinderStatus, FestivalWhatsAppStatus, PosterAgentStatus, PosterInfo, PosterScanStatus,
   SeedConfig, SeedContact, SeedContactsPage, SeedFestivalCalendar, SeedFestivalDay, SeedService, SeedStatus, SeedTemplateView,
 } from "../types";
 
@@ -125,6 +126,22 @@ export function createMarketingService(
       saveTaskAlertTemplate: (body: { title: string; message: string }) =>
         put<AdTaskAlertTemplate>("/api/advestiment/popups/task-alerts/template", body),
       resetTaskAlertTemplate: () => del<AdTaskAlertTemplate>("/api/advestiment/popups/task-alerts/template"),
+      templates: () => get<AdPopupTemplate[]>("/api/advestiment/popups/templates"),
+      createTemplate: (body: AdPopupTemplateBody) => post<AdPopupTemplate>("/api/advestiment/popups/templates", body),
+      updateTemplate: (id: number, body: AdPopupTemplateBody) => put<AdPopupTemplate>(`/api/advestiment/popups/templates/${id}`, body),
+      removeTemplate: (id: number) => del<{ ok: boolean }>(`/api/advestiment/popups/templates/${id}`),
+      reactivateTemplate: (id: number) => post<AdPopupTemplate>(`/api/advestiment/popups/templates/${id}/reactivate`),
+      weekend: () => get<AdWeekendPopups>("/api/advestiment/popups/templates/weekend"),
+      weekendPlan: (year: number, month: number) => get<AdWeekendPlan>(`/api/advestiment/popups/templates/plan?year=${year}&month=${month}`),
+      saveWeekendDay: (date: string, body: AdWeekendPlanBody) => put<AdWeekendDay>(`/api/advestiment/popups/templates/plan/${date}`, body),
+      saveWeekend: (active: boolean) => put<AdWeekendPopups>("/api/advestiment/popups/templates/weekend", { active }),
+      cities: () => get<AdPopupCities>("/api/advestiment/popups/cities"),
+      switchCity: (city: string, on: boolean) => put<AdPopupCities>("/api/advestiment/popups/cities", { city, on }),
+      helperAssigned: () => get<AdAssignPopup>("/api/advestiment/popups/helper-assigned"),
+      saveHelperAssigned: (active: boolean) => put<AdAssignPopup>("/api/advestiment/popups/helper-assigned", { active }),
+      saveHelperAssignedTemplate: (body: { title: string; message: string }) =>
+        put<AdAssignPopup>("/api/advestiment/popups/helper-assigned/template", body),
+      resetHelperAssignedTemplate: () => del<AdAssignPopup>("/api/advestiment/popups/helper-assigned/template"),
       search: (q: { audience: AdPopupAudience; search?: string; city?: string; area?: string; work_area?: string; page?: number; limit?: number }) =>
         get<AdRecipientPage>(`/api/advestiment/popups/recipients?${new URLSearchParams(
           Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString()}`),

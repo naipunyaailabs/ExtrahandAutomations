@@ -1,11 +1,11 @@
-import { BellRing, Check, FileText, Loader2, MessageSquareText, PhoneCall, RotateCcw, Save } from "lucide-react";
+import { BellRing, Check, FileText, Loader2, MessageSquareText, PhoneCall, RotateCcw, Save, UserCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { TaskAlertTemplate } from "../components/TaskAlertTemplate";
 import { useToast } from "../components/ui";
 import { usePoll } from "../hooks";
-import type { AdTaskAlertSettings, AdTaskAlertTemplate, CallingAgentStatus, VoiceScript, WhatsAppStatus } from "../types";
+import type { AdAssignPopup, AdTaskAlertSettings, AdTaskAlertTemplate, CallingAgentStatus, VoiceScript, WhatsAppStatus } from "../types";
 import "./task-templates.css";
 
 /*
@@ -15,9 +15,10 @@ import "./task-templates.css";
  *  - the pop-up text (edited here; backend marketing/task_popups.py);
  *  - the call script (Telugu IVR, backend app/services/ivr.py; listen to it on Voice & IVR);
  *  - the WhatsApp task-alert template (approved by Meta).
+ * And what the customer gets once a helper is assigned: the "helper assigned" pop-up (backend marketing/assign_popups.py).
  */
 
-type Tab = "popup" | "call" | "whatsapp";
+type Tab = "popup" | "call" | "whatsapp" | "assigned";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function TaskTemplatesPage() {
@@ -36,7 +37,7 @@ export function TaskTemplatesPage() {
     <div className="tt-page">
       <header className="tt-head">
         <h1><span className="tt-head-icon"><FileText size={18} /></span> Templates</h1>
-        <p>What a helper gets when a customer posts a task: the pop-up, the call and the WhatsApp message.</p>
+        <p>What a helper gets when a customer posts a task (the pop-up, the call and the WhatsApp message), and the pop-up the customer gets once a helper is assigned.</p>
       </header>
 
       <section className="tt-flow">
@@ -60,37 +61,100 @@ export function TaskTemplatesPage() {
         <button role="tab" aria-selected={tab === "popup"} className={tab === "popup" ? "on" : ""} onClick={() => setTab("popup")}><BellRing size={14} /> Pop-up</button>
         <button role="tab" aria-selected={tab === "call"} className={tab === "call" ? "on" : ""} onClick={() => setTab("call")}><PhoneCall size={14} /> Call</button>
         <button role="tab" aria-selected={tab === "whatsapp"} className={tab === "whatsapp" ? "on" : ""} onClick={() => setTab("whatsapp")}><MessageSquareText size={14} /> WhatsApp</button>
+        <button role="tab" aria-selected={tab === "assigned"} className={tab === "assigned" ? "on" : ""} onClick={() => setTab("assigned")}><UserCheck size={14} /> Helper assigned (customer)</button>
       </div>
 
       {tab === "popup" && <PopupTemplate />}
       {tab === "call" && <CallTemplate />}
       {tab === "whatsapp" && <TaskAlertTemplate />}
+      {tab === "assigned" && <AssignedTemplate />}
     </div>
   );
 }
 
 function PopupTemplate() {
-  const toast = useToast();
   const t = usePoll<AdTaskAlertTemplate>(api.marketing.popups.taskAlertTemplate, 600000);
+  return (
+    <PopupTextEditor saved={t.data} refresh={t.refresh} app="ExtraHand Partner" who="helper"
+      note={'An empty value (for example no price) is left out with its "·". The same text goes to both waves.'}
+      save={api.marketing.popups.saveTaskAlertTemplate} reset={api.marketing.popups.resetTaskAlertTemplate} />
+  );
+}
+
+function AssignedTemplate() {
+  const toast = useToast();
+  const t = usePoll<AdAssignPopup>(api.marketing.popups.helperAssigned, 30000);
+  const [busy, setBusy] = useState(false);
+  const d = t.data;
+  const toggle = async () => {
+    if (!d) return;
+    setBusy(true);
+    try {
+      await api.marketing.popups.saveHelperAssigned(!d.active);
+      t.refresh();
+      toast.success(d.active ? "Helper-assigned pop-up turned off" : "Helper-assigned pop-up turned on");
+    } catch (e) {
+      toast.error("Could not save", errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <section className="tt-card tt-switch-row">
+        <div>
+          <h3><UserCheck size={15} /> Tell the customer who is coming</h3>
+          <p className="tt-note">
+            As soon as a helper is assigned to a task (on ExtraHand, by a call or on WhatsApp), the customer gets this pop-up.
+            A new helper on the same task sends it again. Only helpers assigned after it is turned on are told.
+            Each task page shows whether it was sent and delivered.
+          </p>
+          {d && !d.connected && <p className="tt-note warn">ExtraHand notifications are not connected: nothing is sent until they are.</p>}
+          {d && <p className="tt-note">Sent so far: {d.counts.sent} · not sent: {d.counts.failed}</p>}
+        </div>
+        <button type="button" className={`tt-btn ${d?.active ? "" : "ghost"}`} disabled={!d || busy} onClick={toggle}>
+          {busy ? <Loader2 size={13} className="spin" /> : <BellRing size={13} />} {d?.active ? "On · turn off" : "Off · turn on"}
+        </button>
+      </section>
+      <PopupTextEditor saved={d} refresh={t.refresh} app="ExtraHand" who="customer"
+        note={'An empty value (for example no time) is left out with its "·".'}
+        save={api.marketing.popups.saveHelperAssignedTemplate} reset={api.marketing.popups.resetHelperAssignedTemplate} />
+    </>
+  );
+}
+
+interface PopupText {
+  title: string; message: string; default_title: string; default_message: string;
+  placeholders: { key: string; label: string; example: string }[];
+  preview: { title: string; message: string };
+}
+
+function PopupTextEditor({ saved, refresh, save, reset, app, who, note }: {
+  saved: PopupText | null | undefined; refresh: () => void;
+  save: (body: { title: string; message: string }) => Promise<PopupText>; reset: () => Promise<PopupText>;
+  app: string; who: "helper" | "customer"; note: string;
+}) {
+  const toast = useToast();
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const saved = t.data;
+  const savedTitle = saved?.title;
+  const savedMessage = saved?.message;
   useEffect(() => {
-    if (saved) { setTitle(saved.title); setMessage(saved.message); }
-  }, [saved]);
+    if (savedTitle !== undefined && savedMessage !== undefined) { setTitle(savedTitle); setMessage(savedMessage); }
+  }, [savedTitle, savedMessage]);
   if (!saved) return <p className="tt-wait"><Loader2 size={14} className="spin" /> Loading the pop-up template…</p>;
 
   const ex = Object.fromEntries(saved.placeholders.map((p) => [p.key, p.example]));
   const fill = (s: string) => s.replace(/\{(\w+)\}/g, (m, k) => (k in ex ? ex[k] : m));
   const changed = title !== saved.title || message !== saved.message;
-  const run = async (fn: () => Promise<AdTaskAlertTemplate>, ok: string) => {
+  const run = async (fn: () => Promise<PopupText>, ok: string) => {
     setBusy(true);
     try {
       const next = await fn();
       setTitle(next.title);
       setMessage(next.message);
-      t.refresh();
+      refresh();
       toast.success(ok);
     } catch (e) {
       toast.error("Could not save", errText(e));
@@ -117,23 +181,23 @@ function PopupTemplate() {
             </button>
           ))}
         </div>
-        <p className="tt-note">An empty value (for example no price) is left out with its "·". The same text goes to both waves.</p>
+        <p className="tt-note">{note}</p>
         <div className="tt-actions">
           <button type="button" className="tt-btn" disabled={busy || !changed || !title.trim() || !message.trim()}
-            onClick={() => run(() => api.marketing.popups.saveTaskAlertTemplate({ title, message }), "Pop-up text saved")}>
+            onClick={() => run(() => save({ title, message }), "Pop-up text saved")}>
             {busy ? <Loader2 size={13} className="spin" /> : <Save size={13} />} Save
           </button>
           <button type="button" className="tt-btn ghost" disabled={busy || (saved.title === saved.default_title && saved.message === saved.default_message)}
-            onClick={() => run(api.marketing.popups.resetTaskAlertTemplate, "Back to the default text")}>
+            onClick={() => run(reset, "Back to the default text")}>
             <RotateCcw size={13} /> Default
           </button>
           {!changed && <span className="tt-saved"><Check size={13} /> Saved</span>}
         </div>
       </div>
       <div className="tt-preview">
-        <span className="tt-preview-label">Preview on the helper's phone (example task)</span>
+        <span className="tt-preview-label">Preview on the {who}'s phone (example task)</span>
         <div className="tt-phone-note">
-          <span className="tt-app"><BellRing size={12} /> ExtraHand Partner · now</span>
+          <span className="tt-app"><BellRing size={12} /> {app} · now</span>
           <b>{fill(title) || "—"}</b>
           <p>{fill(message) || "—"}</p>
         </div>

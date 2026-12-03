@@ -22,6 +22,25 @@ const istDay = (iso: string | Date) => new Date(iso).toLocaleDateString("en-CA",
 
 /** Where the task stands by date: today / upcoming / overdue / completed (same rules as the task list). */
 /** Who assigned the helper and whether ExtraHand has it. */
+/** The "helper assigned" pop-up the customer got: sent / delivered / not sent (Templates → Helper assigned). */
+function CustomerPopupStatus({ p }: { p: NonNullable<TicketDetailType["customer_popup"]> }) {
+  const label = {
+    delivered: "Delivered", sent: "Sent · waiting for the phone", sending: "Sending…",
+    not_delivered: "Sent · not delivered", not_sent: "Not sent",
+  }[p.delivery];
+  const tone = p.delivery === "delivered" ? "ok" : p.delivery === "sent" || p.delivery === "sending" ? "info" : "bad";
+  const why = p.delivery === "not_sent" ? p.error : p.delivery === "not_delivered" ? p.delivery_reason : "";
+  const tip = [`"${p.title}"`, p.message, why && `Why: ${why}`, p.campaign_id && `Campaign ${p.campaign_id}`,
+    p.count > 1 && `${p.count} pop-ups on this task (one per helper assigned)`].filter(Boolean).join("\n");
+  return (
+    <span className="td-fact-note td-cpopup" title={tip}>
+      <BellRing size={11} /> Customer pop-up: <span className={`td-cpopup-pill ${tone}`}>{label}</span>
+      {p.at && <> · {fmtTime(p.at)}</>}
+      {why && <span className="td-cpopup-why"> · {why}</span>}
+    </span>
+  );
+}
+
 function assignedNote(t: TicketDetailType): string {
   const via = t.assigned_via || (t.assignment_local_only ? "call" : "extrahand");
   if (via === "extrahand") return "assigned on ExtraHand";
@@ -152,6 +171,8 @@ export function TaskDetailView({ id, onBack, backLabel = "Back", extra, helperAc
               <>
                 <span className="td-fact-value td-assigned"><Avatar name={t.assignee.name} size={22} /> {t.assignee.name ?? t.assignee.id}</span>
                 <span className="td-fact-note"><Phone value={t.assignee.phone} /> · {assignedNote(t)}</span>
+                {t.customer_popup ? <CustomerPopupStatus p={t.customer_popup} />
+                  : <span className="td-fact-note td-cpopup"><BellRing size={11} /> Customer pop-up: <span className="td-cpopup-pill">Not sent</span></span>}
               </>
             ) : (
               <>
